@@ -26,6 +26,7 @@ from apogee.training.checkpoint import (
     write_manifest,
 )
 from apogee.training.metrics import VALIDATION_SEED, Diagnostics
+from apogee.training.offpolicy import model_kwargs, off_policy
 
 
 def _ppo(training):
@@ -68,9 +69,7 @@ def train(
         raise ValueError("eval_every must be a non-negative integer")
     if spec.seed in range(9000, 9036) or spec.seed == VALIDATION_SEED:
         raise ValueError("training seed reserved for held-out or validation scenarios")
-    if spec.algorithm != "ppo":
-        raise ValueError("only PPO is available")
-    cls, settings = _ppo(spec)
+    cls, settings = _ppo(spec) if spec.algorithm == "ppo" else off_policy(spec)
     run_id = f"{spec.algorithm}-{spec.seed}-{uuid4().hex}"
     run = Path(output) / run_id
     logs = run if log_dir is None else Path(log_dir) / run_id
@@ -117,7 +116,13 @@ def train(
             from torch.utils.tensorboard import SummaryWriter
 
             writer = stack.enter_context(SummaryWriter(str(logs / "tensorboard")))
-        model = cls("MlpPolicy", env, device=spec.device, seed=spec.seed, **settings)
+        model = cls(
+            "MlpPolicy",
+            env,
+            device=spec.device,
+            seed=spec.seed,
+            **model_kwargs(settings, env.action_space),
+        )
         callback = Diagnostics(validation, eval_every, stream, writer)
         model.learn(spec.total_timesteps, callback=callback, log_interval=None)
         if model.num_timesteps != spec.total_timesteps:
@@ -134,7 +139,7 @@ def train(
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path)
-    parser.add_argument("--algorithm", choices=["ppo"])
+    parser.add_argument("--algorithm", choices=["ppo", "sac", "td3"])
     parser.add_argument("--seed", type=int)
     parser.add_argument("--steps", type=int)
     parser.add_argument("--output", type=Path, default=Path("runs"))

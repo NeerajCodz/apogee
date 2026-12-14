@@ -1,0 +1,12 @@
+{
+  "name": "apogee-viewer",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "packageManager": "pnpm@10.28.2",
+  "scripts": {
+    "test": "node --test replay.test.js",
+    "build": "node build.js"
+  },
+  "dependencies": { "three": "0.180.0" }
+}

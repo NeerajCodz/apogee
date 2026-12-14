@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · Flight replay</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">{"imports":{"three":"./three.module.js"}}</script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header>
+    <h1>
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#ff8650" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      APOGEE
+    </h1>
+    <span class="subtitle">Flight replay</span>
+    <button id="open" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 19V5h7l2 3h9v11Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      </svg>
+      Open JSON
+    </button>
+    <input hidden type="file" accept=".json,application/json" id="file">
+  </header>
+  <main>
+    <section class="space" aria-label="Recorded trajectory">
+      <div id="view" role="img" aria-label="3D view of a rocket, its recorded track and a landing pad"></div>
+      <div class="overlay">
+        <div class="source">
+          <span class="label" id="type">Telemetry v1</span>
+          <strong id="name">Loading replay…</strong>
+        </div>
+        <div class="metrics">
+          <span class="label">World position · m</span>
+          <div>X <b id="x">—</b></div>
+          <div>Y <b id="y">—</b></div>
+          <div>Z <b id="z">—</b></div>
+        </div>
+        <svg id="axes" viewBox="-40 -40 80 80" aria-hidden="true">
+          <g stroke="#ff8956"><line/><text>X</text></g>
+          <g stroke="#52e1c6"><line/><text>Y</text></g>
+          <g stroke="#a9cfff"><line/><text>Z</text></g>
+        </svg>
+        <p class="legend">Recorded path <span>1 m grid · Z up</span></p>
+        <button id="home" disabled>Reset view</button>
+      </div>
+      <div id="error" hidden>
+        <p id="message" role="alert"></p>
+        <button id="dismiss">Dismiss</button>
+      </div>
+    </section>
+    <section class="transport" aria-label="Playback">
+      <div class="readout">
+        <span id="time">0.000 s</span>
+        <span id="frame">—</span>
+        <span id="status" role="status">Loading</span>
+      </div>
+      <input id="timeline" type="range" min="0" max="10000" value="0" disabled aria-label="Recording time">
+      <div class="row">
+        <button id="toggle" disabled>Play</button>
+        <button id="reset" disabled>Reset</button>
+        <select id="speed" aria-label="Playback speed">
+          <option value=".025">0.025×</option>
+          <option value=".25">0.25×</option>
+          <option value=".5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+        </select>
+        <span id="action">Throttle —</span>
+      </div>
+    </section>
+  </main>
+  <footer><span id="engine">Three.js</span><span>Recorded data · No live physics</span></footer>
+</body>
+</html>

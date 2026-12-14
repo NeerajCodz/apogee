@@ -1,21 +1,28 @@
 # Reward shaping
 
-`compute_reward` is a pure, standalone 3D reward function; it does **not**
-step the simulator, infer landing success or implement the Gymnasium environment.
+`compute_reward` is a pure function. The [environment](../envs/README.md)
+owns physics, contact classification and episode state.
 Use `LandingState` for a state and `RewardTransition` for each control step.
 Position is pad-relative in world axes (m), velocity is world-relative (m/s),
 angular velocity is world-relative (rad/s), and tilt is the angle from world +Z
 of the rocket's body +Z axis (radians in [0, π]). Actions are
-`[throttle, roll, pitch, yaw]` in `[-1, 1]`, where physical normalized throttle
-is `(action[0] + 1) / 2`. `dt_s` is the control timestep, not the physics step.
+`[throttle, roll, pitch, yaw]` in `[-1, 1]`, where throttle fraction
+is `(action[0] + 1) / 2`. The environment passes the actual elapsed
+control interval as `dt_s`, including a shortened final step.
 
-The environment decides outcome and supplies a `LandingOutcome` only on the
-transition ending an episode. **It must call the function once per transition
-and never step again after termination or truncation**; the stateless reward
-function cannot itself prevent repeated terminal awards if passed the same
-terminal transition again. Timeout is explicitly distinct from crash and is
-normally a truncation. Evaluation success must come from the environment's
-landing criteria, not a threshold on summed reward.
+`step` computes reward once per action. The returned `info` dictionary
+includes `reward_raw`, `reward_weighted` and `outcome`. The reward equals
+the sum of the weighted terms. A terminal outcome contributes exactly once.
+Further steps raise `RuntimeError` until reset. Direct callers of
+`compute_reward` must enforce that lifecycle themselves.
+
+| `info["outcome"]` | Active event term | Gymnasium flag |
+| --- | --- | --- |
+| `None` | None | Neither |
+| `landed` | `success` | `terminated` |
+| `crashed` | `crash` | `terminated` |
+| `out_of_bounds` | `out_of_bounds` | `terminated` |
+| `timeout` | `timeout` | `truncated` |
 
 ## Components and units
 
@@ -33,30 +40,32 @@ landing criteria, not a threshold on summed reward.
 | `out_of_bounds` | −1 for out-of-bounds, otherwise 0 | reward/event, 100 |
 | `timeout` | −1 for timeout, otherwise 0 | reward/event, 10 |
 
-Weights are nonnegative finite numbers and are provisional, **not tuned or
-validated**. Every term has a signed unweighted value and weighted value in the
-result, with their sum as `total`. `fuel_observed` indicates whether actual
-fuel consumption was supplied. If fuel's weight is nonzero, the caller must
-supply nonnegative `fuel_consumed_kg`; control effort is only a proxy and is
-never called fuel. Timestep integration makes rate costs scale with elapsed time;
-progress and terminal terms are per transition and per event respectively.
+Set finite, nonnegative weights in the [configuration](../../../docs/configuration.md)
+under `reward`. Zero disables a term's contribution while preserving its raw
+diagnostic. These defaults are provisional. The scene has no propellant
+model, so the environment requires `reward.fuel = 0`. Control effort measures
+command intensity. The standalone function accepts an optional nonnegative
+`fuel_consumed_kg` and requires it for a nonzero fuel weight. Its result
+sets `fuel_observed` when consumption is supplied.
 
-## Diagnostics and limitations
+## Detecting reward hacking
 
-The default time cost penalizes indefinite hovering, but no reward design by
-itself rules out reward hacking. Distance progress may reward moving near the
-pad before crashing, and rate penalties/large terminal weights can create
-unintended incentives. In particular, the distance difference is *not* claimed
-to preserve optimal policies for discounted RL. Compare sparse and shaped
-rewards on held-out seeds, assess crash/timeout and touchdown metrics separately,
-and tune only after the environment and baseline evaluation exist.
+A fast approach can earn progress before an unsafe impact. Discounting
+can also favor early progress followed by later retreat. A policy might
+hover until timeout because that penalty is smaller than the crash penalty.
+The time cost discourages waiting but cannot rule it out.
 
-Run the dependency-free checks from the repository root:
+Use the [fixed-grid benchmark](../evaluation/benchmark.md) to check the
+behavior independently of return. Only `landed` counts toward
+`summary.rates.landed`. Compare all four outcome rates on the same starts,
+then inspect speed, tilt and offset at first contact. A settled pose can
+conceal impact speed. Missing contact stays null. Keep the grid out of
+tuning and preserve the [study protocol](../../../docs/reward-ablations.md)
+when comparing shaping choices.
+
+Run standalone checks and then integration tests from the repository root.
 
 ```sh
 PYTHONPATH=src python -m unittest discover -s tests/rewards -v
+.venv/bin/python -m pytest -q tests/envs
 ```
-
-Integration with environment `info`, episode lifecycle and an actual propellant
-model are future work and need their own tests before closing the relevant
-integration issues.

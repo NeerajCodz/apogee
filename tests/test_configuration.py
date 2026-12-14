@@ -2,7 +2,7 @@ import copy
 import json
 import math
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -143,3 +143,12 @@ def test_override_must_fit_json_integer_limit(key):
         pytest.skip("Python integer digit limit disabled")
     with pytest.raises(ConfigError, match=key):
         resolve_config(asdict(default_config()), {key: 10**limit})
+
+
+def test_save_rejects_lossy_handwritten_config(tmp_path):
+    base = default_config()
+    config = replace(base, reward=replace(base.reward, progress=2**53 + 1))
+    path = tmp_path / "config.json"
+    with pytest.raises(ConfigError, match="precision"):
+        save_config(config, path)
+    assert not path.exists()

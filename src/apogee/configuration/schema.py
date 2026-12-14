@@ -262,7 +262,9 @@ def load_config(path: str | Path, overrides: Mapping[str, Any] | None = None) ->
 def save_config(config: Config, path: str | Path) -> None:
     """Validate and write the resolved configuration as UTF-8 JSON."""
     data = asdict(config)
-    resolve_config(data)
+    resolved = asdict(resolve_config(data))
+    if resolved != data:
+        raise ConfigError("configuration would lose precision during serialization")
     Path(path).write_text(
-        json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        json.dumps(resolved, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )

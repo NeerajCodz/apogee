@@ -21,6 +21,7 @@ class TrajectoryTests(unittest.TestCase):
         near = replace(start, position_m=(0, 0, 12))
         approach = compute_reward(replace(step, current=near))
         retreat = compute_reward(replace(step, previous=near))
+        self.assertAlmostEqual(approach.total - hover.total, 1.0)
         self.assertEqual(approach.raw["progress"], 1)
         self.assertEqual(retreat.raw["progress"], -1)
         self.assertLess(approach.total + retreat.total, 0)

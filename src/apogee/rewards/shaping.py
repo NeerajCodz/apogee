@@ -7,10 +7,10 @@ world frame. The tilt angle is the angle between the body +Z and world +Z axes.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from enum import Enum
 from math import isfinite, pi, sqrt
-from typing import Mapping
 
 Vector3 = tuple[float, float, float]
 Action = tuple[float, float, float, float]
@@ -101,8 +101,10 @@ class RewardTransition:
     fuel_consumed_kg: float | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.previous, LandingState) or not isinstance(self.current, LandingState):
-            raise ValueError("previous and current must be LandingState values")
+        if not isinstance(self.previous, LandingState) or not isinstance(
+            self.current, LandingState
+        ):
+            raise TypeError("previous and current must be LandingState values")
         action = _vector("action", self.action, 4)
         if any(abs(value) > 1 for value in action):
             raise ValueError("action values must be in [-1, 1]")
@@ -129,7 +131,9 @@ class RewardResult:
     outcome: LandingOutcome | None
 
 
-def compute_reward(transition: RewardTransition, config: RewardConfig | None = None) -> RewardResult:
+def compute_reward(
+    transition: RewardTransition, config: RewardConfig | None = None
+) -> RewardResult:
     """Return signed raw and weighted terms plus total for a single transition.
 
     The environment must not call this again after an episode has ended: a
@@ -137,10 +141,10 @@ def compute_reward(transition: RewardTransition, config: RewardConfig | None = N
     fuel use is optional and distinct from the control-effort proxy.
     """
     if not isinstance(transition, RewardTransition):
-        raise ValueError("transition must be a RewardTransition")
+        raise TypeError("transition must be a RewardTransition")
     config = config if config is not None else RewardConfig()
     if not isinstance(config, RewardConfig):
-        raise ValueError("config must be a RewardConfig")
+        raise TypeError("config must be a RewardConfig")
     if config.fuel and transition.fuel_consumed_kg is None:
         raise ValueError("fuel_consumed_kg is required when the fuel weight is nonzero")
 
@@ -167,4 +171,10 @@ def compute_reward(transition: RewardTransition, config: RewardConfig | None = N
     total = sum(weighted.values())
     if not all(isfinite(value) for value in (*raw.values(), *weighted.values(), total)):
         raise ValueError("reward calculation produced a non-finite value")
-    return RewardResult(total, raw, weighted, transition.fuel_consumed_kg is not None, transition.outcome)
+    return RewardResult(
+        total,
+        raw,
+        weighted,
+        transition.fuel_consumed_kg is not None,
+        transition.outcome,
+    )

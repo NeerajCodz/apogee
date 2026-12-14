@@ -1,39 +1,47 @@
 #!/usr/bin/env bash
-# Run during environment setup, when network access is available.
+# Run during setup, while package registries are reachable.
 set -euo pipefail
-
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if [[ "$(uname -s)" != Linux ]]; then
-  echo 'This setup script requires a Debian-compatible Linux environment.' >&2
-  exit 1
-fi
-if (( EUID == 0 )); then
-  SUDO=()
-else
-  SUDO=(sudo)
-fi
-"${SUDO[@]}" apt-get update
-"${SUDO[@]}" apt-get install -y libgl1 libegl1 libosmesa6 libglfw3 ffmpeg build-essential
+fail() { echo "APOGEE setup: $*" >&2; exit 1; }
+[[ "$(uname -s)" == Linux ]] || fail "Use a Debian-compatible Linux image."
+[[ -s uv.lock ]] || fail "Restore the committed uv.lock before setup."
+[[ "$(node --version)" == v22.* ]] || fail "Select Node.js 22."
+command -v corepack >/dev/null || fail "Node.js 22 with Corepack is required."
 
-python3 -m pip install --upgrade pip 'uv==0.13.13'
-python3 -m uv venv --python 3.12
-if [[ -f uv.lock ]]; then
-  python3 -m uv sync --locked --extra sim --extra train --extra dev
-else
-  python3 -m uv pip install --python .venv/bin/python -e '.[sim,train,dev]'
-fi
+unset DISPLAY
+export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa PYTHONUNBUFFERED=1 CUDA_VISIBLE_DEVICES=""
+python3.12 --version
+node --version
 
-if ! command -v corepack >/dev/null 2>&1; then
-  echo 'Corepack is required; enable it for the configured Node.js 22 installation.' >&2
-  exit 1
+if [[ "$(dpkg-query -W -f='${Status}' libosmesa6 2>/dev/null)" != 'install ok installed' ]]; then
+  sudo_cmd=()
+  if (( EUID != 0 )); then
+    command -v sudo >/dev/null || fail "Preinstall libosmesa6 or provide sudo."
+    sudo_cmd=(sudo -n)
+  fi
+  "${sudo_cmd[@]}" apt-get update
+  "${sudo_cmd[@]}" apt-get install -y --no-install-recommends libosmesa6
 fi
-corepack enable
+dpkg-query -W libosmesa6
+
+# Keep bootstrap tools outside the project environment managed by uv.
+uv_version=0.13.13
+if [[ "$(uv --version 2>/dev/null) " != "uv $uv_version "* ]]; then
+  tools="$HOME/.local/share/apogee/uv-$uv_version"
+  python3.12 -m venv "$tools"
+  "$tools/bin/python" -m pip install "uv==$uv_version"
+  export PATH="$tools/bin:$PATH"
+fi
+uv --version
+uv sync --locked --python python3.12 --extra sim --extra train --extra dev
+
+corepack enable pnpm
 corepack prepare pnpm@10.28.2 --activate
+[[ "$(pnpm --version)" == 10.28.2 ]] || fail "Expected pnpm 10.28.2."
 pnpm --version
-
 if [[ -f pnpm-lock.yaml ]]; then
   pnpm install --frozen-lockfile
 fi
 
-.venv/bin/python -c 'import apogee, gymnasium, mujoco, torch; print("APOGEE imports OK; PyTorch", torch.__version__)'
+.venv/bin/python -m pytest -q tests/test_tooling_smoke.py

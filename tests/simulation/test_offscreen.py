@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +32,16 @@ def test_unavailable_backend_explains_setup(monkeypatch):
     monkeypatch.setenv("PYOPENGL_PLATFORM", "osmesa")
     monkeypatch.setitem(sys.modules, "mujoco", None)
     with pytest.raises(RuntimeError, match="libosmesa6"):
+        load_osmesa()
+
+
+def test_missing_native_library_despite_python_bindings(monkeypatch):
+    monkeypatch.setenv("MUJOCO_GL", "osmesa")
+    monkeypatch.setenv("PYOPENGL_PLATFORM", "osmesa")
+    monkeypatch.setitem(sys.modules, "mujoco", SimpleNamespace())
+    bindings = SimpleNamespace(osmesa=SimpleNamespace(OSMesaCreateContextExt=None))
+    monkeypatch.setitem(sys.modules, "OpenGL", bindings)
+    with pytest.raises(RuntimeError, match="libosmesa6.*OSMesaCreateContextExt"):
         load_osmesa()
 
 

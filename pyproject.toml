@@ -17,6 +17,9 @@ dev = ["pytest", "pytest-cov", "ruff"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+apogee = ["assets/*.xml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

@@ -1,0 +1,72 @@
+import copy
+import json
+import math
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+
+from apogee.configuration import ConfigError, default_config, load_config, resolve_config, save_config
+
+
+def test_committed_example_matches_defaults():
+    root = Path(__file__).resolve().parents[1]
+    assert load_config(root / "configs" / "default.json") == default_config()
+
+
+def test_defaults_round_trip_and_resolved_override(tmp_path):
+    base = asdict(default_config())
+    original = copy.deepcopy(base)
+    resolved = resolve_config(base, {"training.seed": 77, "simulation.control_substeps": 10})
+    assert resolved.training.seed == 77
+    assert resolved.simulation.control_substeps == 10
+    assert base == original
+    path = tmp_path / "resolved.json"
+    save_config(resolved, path)
+    assert load_config(path) == resolved
+    assert json.loads(path.read_text())["training"]["seed"] == 77
+
+
+@pytest.mark.parametrize("key,value", [
+    ("simulation.physics_dt_s", 0),
+    ("simulation.physics_dt_s", math.inf),
+    ("simulation.physics_dt_s", True),
+    ("simulation.control_substeps", 1.5),
+    ("simulation.control_substeps", False),
+    ("task.landing_radius_m", -1),
+    ("task.max_landing_tilt_rad", math.pi + 1),
+    ("task.max_vertical_speed_m_s", -0.1),
+    ("task.stable_contact_s", 0),
+    ("training.seed", -1),
+    ("training.total_timesteps", 0),
+    ("training.algorithm", "unknown"),
+    ("training.device", "cuda"),
+    ("reward.progress_weight", math.nan),
+])
+def test_reject_invalid_override(key, value):
+    with pytest.raises(ConfigError):
+        resolve_config(asdict(default_config()), {key: value})
+
+
+def test_reject_unknown_missing_and_incomplete_input():
+    data = asdict(default_config())
+    data["simulation"]["typo"] = 1
+    with pytest.raises(ConfigError, match="unknown"):
+        resolve_config(data)
+    del data["simulation"]["typo"]
+    del data["simulation"]["physics_dt_s"]
+    with pytest.raises(ConfigError, match="missing"):
+        resolve_config(data, {"simulation.physics_dt_s": 0.01})
+    with pytest.raises(ConfigError, match="unknown override"):
+        resolve_config(asdict(default_config()), {"training.typo": 1})
+
+
+def test_reject_invalid_schema_and_bad_json(tmp_path):
+    data = asdict(default_config())
+    data["schema_version"] = True
+    with pytest.raises(ConfigError, match="schema_version"):
+        resolve_config(data)
+    bad = tmp_path / "bad.json"
+    bad.write_text("{")
+    with pytest.raises(ConfigError, match="cannot load"):
+        load_config(bad)

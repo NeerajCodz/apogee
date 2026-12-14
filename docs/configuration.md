@@ -34,8 +34,8 @@ cannot hide a missing or invalid field. No input mapping is mutated.
 | task | max_landing_tilt_rad | tilt threshold in radians, 0 to pi | pi/18 |
 | task | max_angular_speed_rad_s | angular speed threshold, rad/s, >= 0 | 0.2 |
 | task | stable_contact_s | supported contact duration in seconds, > 0 | 0.25 |
-| reward | progress_weight, speed_weight, tilt_weight, control_weight | finite component multipliers, signs/formulas not yet specified | 1, 0.1, 0.1, 0.01 |
-| reward | success_reward, crash_reward | finite terminal scalar values | 100, -100 |
+| reward | progress, speed, tilt, angular_speed, control_effort, fuel, time | finite nonnegative weights | 1, 0.05, 0.1, 0.02, 0.01, 0, 0.01 |
+| reward | success, crash, out_of_bounds, timeout | finite nonnegative event weights | 100, 100, 100, 10 |
 | training | algorithm | `ppo`, `sac`, or `td3`; selection does not implement these algorithms | `ppo` |
 | training | device | only `cpu` accepted in this initial schema | `cpu` |
 | training | seed | nonnegative integer | 42 |
@@ -45,3 +45,10 @@ Version 1 is intentionally CPU-only; support for local accelerators needs an
 explicit future schema change. Baseline task thresholds are candidates to be
 validated against the eventual model. No fixed external config file, GPU, or
 graphics backend is required to use this parser.
+
+Reward field names and values match the standalone reward function's
+`RewardConfig` from the reward implementation PR. The weights are nonnegative:
+the reward implementation applies negative raw values for crash, timeout and
+out-of-bounds events. After that implementation is available, callers may use
+`RewardConfig(**dataclasses.asdict(config.reward))`. This parser does not itself
+invoke the reward function; a compatibility test runs when it is installed.

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 
 class ConfigError(ValueError):
@@ -32,12 +33,17 @@ class Task:
 
 @dataclass(frozen=True)
 class Reward:
-    progress_weight: float
-    speed_weight: float
-    tilt_weight: float
-    control_weight: float
-    success_reward: float
-    crash_reward: float
+    progress: float
+    speed: float
+    tilt: float
+    angular_speed: float
+    control_effort: float
+    fuel: float
+    time: float
+    success: float
+    crash: float
+    out_of_bounds: float
+    timeout: float
 
 
 @dataclass(frozen=True)
@@ -64,11 +70,15 @@ def _object(value: Any, cls: type, path: str) -> Mapping[str, Any]:
     actual = set(value)
     if actual != expected:
         missing, unknown = expected - actual, actual - expected
-        raise ConfigError(f"{path}: missing={sorted(missing)}, unknown={sorted(unknown, key=str)}")
+        raise ConfigError(
+            f"{path}: missing={sorted(missing)}, unknown={sorted(unknown, key=str)}"
+        )
     return value
 
 
-def _number(value: Any, path: str, *, positive: bool = False, nonnegative: bool = False) -> float:
+def _number(
+    value: Any, path: str, *, positive: bool = False, nonnegative: bool = False
+) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"{path} must be a number")
     try:
@@ -90,7 +100,9 @@ def _integer(value: Any, path: str, *, minimum: int) -> int:
     return value
 
 
-def resolve_config(raw: Mapping[str, Any], overrides: Mapping[str, Any] | None = None) -> Config:
+def resolve_config(
+    raw: Mapping[str, Any], overrides: Mapping[str, Any] | None = None
+) -> Config:
     """Validate a complete config, applying dotted-field overrides last.
 
     Both the base and overrides have to be valid: overrides cannot conceal a
@@ -106,7 +118,11 @@ def resolve_config(raw: Mapping[str, Any], overrides: Mapping[str, Any] | None =
             if not isinstance(key, str):
                 raise ConfigError("override keys must be strings")
             parts = key.split(".")
-            if len(parts) != 2 or parts[0] not in data or not isinstance(data[parts[0]], dict):
+            if (
+                len(parts) != 2
+                or parts[0] not in data
+                or not isinstance(data[parts[0]], dict)
+            ):
                 raise ConfigError(f"unknown override: {key}")
             if parts[1] not in data[parts[0]]:
                 raise ConfigError(f"unknown override: {key}")
@@ -126,27 +142,47 @@ def _parse(raw: Mapping[str, Any]) -> Config:
         _number(sim["physics_dt_s"], "simulation.physics_dt_s", positive=True),
         _integer(sim["control_substeps"], "simulation.control_substeps", minimum=1),
     )
-    tilt = _number(task["max_landing_tilt_rad"], "task.max_landing_tilt_rad", nonnegative=True)
+    tilt = _number(
+        task["max_landing_tilt_rad"], "task.max_landing_tilt_rad", nonnegative=True
+    )
     if tilt > math.pi:
         raise ConfigError("task.max_landing_tilt_rad must be <= pi")
     task_config = Task(
         _integer(task["max_episode_steps"], "task.max_episode_steps", minimum=1),
         _number(task["landing_radius_m"], "task.landing_radius_m", positive=True),
-        _number(task["max_horizontal_speed_m_s"], "task.max_horizontal_speed_m_s", nonnegative=True),
-        _number(task["max_vertical_speed_m_s"], "task.max_vertical_speed_m_s", nonnegative=True),
+        _number(
+            task["max_horizontal_speed_m_s"],
+            "task.max_horizontal_speed_m_s",
+            nonnegative=True,
+        ),
+        _number(
+            task["max_vertical_speed_m_s"],
+            "task.max_vertical_speed_m_s",
+            nonnegative=True,
+        ),
         tilt,
-        _number(task["max_angular_speed_rad_s"], "task.max_angular_speed_rad_s", nonnegative=True),
+        _number(
+            task["max_angular_speed_rad_s"],
+            "task.max_angular_speed_rad_s",
+            nonnegative=True,
+        ),
         _number(task["stable_contact_s"], "task.stable_contact_s", positive=True),
     )
-    reward_config = Reward(*(
-        _number(reward[field.name], f"reward.{field.name}") for field in fields(Reward)
-    ))
-    if train["algorithm"] not in ("ppo", "sac", "td3") or not isinstance(train["algorithm"], str):
+    reward_config = Reward(
+        *(
+            _number(reward[field.name], f"reward.{field.name}", nonnegative=True)
+            for field in fields(Reward)
+        )
+    )
+    if train["algorithm"] not in ("ppo", "sac", "td3") or not isinstance(
+        train["algorithm"], str
+    ):
         raise ConfigError("training.algorithm must be one of ppo, sac, td3")
     if train["device"] != "cpu":
         raise ConfigError("training.device must be cpu in schema v1")
     training = Training(
-        train["algorithm"], train["device"],
+        train["algorithm"],
+        train["device"],
         _integer(train["seed"], "training.seed", minimum=0),
         _integer(train["total_timesteps"], "training.total_timesteps", minimum=1),
     )
@@ -155,18 +191,40 @@ def _parse(raw: Mapping[str, Any]) -> Config:
 
 def default_config() -> Config:
     """Return baseline example values, not validated physical performance."""
-    return resolve_config({
-        "schema_version": 1,
-        "simulation": {"physics_dt_s": 0.01, "control_substeps": 5},
-        "task": {"max_episode_steps": 1000, "landing_radius_m": 1.0,
-                 "max_horizontal_speed_m_s": 0.5, "max_vertical_speed_m_s": 0.5,
-                 "max_landing_tilt_rad": math.pi / 18, "max_angular_speed_rad_s": 0.2,
-                 "stable_contact_s": 0.25},
-        "reward": {"progress_weight": 1.0, "speed_weight": 0.1, "tilt_weight": 0.1,
-                   "control_weight": 0.01, "success_reward": 100.0, "crash_reward": -100.0},
-        "training": {"algorithm": "ppo", "device": "cpu", "seed": 42,
-                     "total_timesteps": 100_000},
-    })
+    return resolve_config(
+        {
+            "schema_version": 1,
+            "simulation": {"physics_dt_s": 0.01, "control_substeps": 5},
+            "task": {
+                "max_episode_steps": 1000,
+                "landing_radius_m": 1.0,
+                "max_horizontal_speed_m_s": 0.5,
+                "max_vertical_speed_m_s": 0.5,
+                "max_landing_tilt_rad": math.pi / 18,
+                "max_angular_speed_rad_s": 0.2,
+                "stable_contact_s": 0.25,
+            },
+            "reward": {
+                "progress": 1.0,
+                "speed": 0.05,
+                "tilt": 0.1,
+                "angular_speed": 0.02,
+                "control_effort": 0.01,
+                "fuel": 0.0,
+                "time": 0.01,
+                "success": 100.0,
+                "crash": 100.0,
+                "out_of_bounds": 100.0,
+                "timeout": 10.0,
+            },
+            "training": {
+                "algorithm": "ppo",
+                "device": "cpu",
+                "seed": 42,
+                "total_timesteps": 100_000,
+            },
+        }
+    )
 
 
 def load_config(path: str | Path, overrides: Mapping[str, Any] | None = None) -> Config:
@@ -182,4 +240,6 @@ def save_config(config: Config, path: str | Path) -> None:
     """Validate and write the resolved configuration as UTF-8 JSON."""
     data = asdict(config)
     resolve_config(data)
-    Path(path).write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    Path(path).write_text(
+        json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )

@@ -142,6 +142,12 @@ def _parse(raw: Mapping[str, Any]) -> Config:
         _number(sim["physics_dt_s"], "simulation.physics_dt_s", positive=True),
         _integer(sim["control_substeps"], "simulation.control_substeps", minimum=1),
     )
+    try:
+        control_dt = simulation.physics_dt_s * simulation.control_substeps
+    except OverflowError as exc:
+        raise ConfigError("simulation control interval must be finite") from exc
+    if not math.isfinite(control_dt):
+        raise ConfigError("simulation control interval must be finite")
     tilt = _number(
         task["max_landing_tilt_rad"], "task.max_landing_tilt_rad", nonnegative=True
     )
@@ -186,6 +192,8 @@ def _parse(raw: Mapping[str, Any]) -> Config:
         _integer(train["seed"], "training.seed", minimum=0),
         _integer(train["total_timesteps"], "training.total_timesteps", minimum=1),
     )
+    if training.seed >= 2**32:
+        raise ConfigError("training.seed must be less than 2**32")
     return Config(1, simulation, task_config, reward_config, training)
 
 
@@ -227,10 +235,19 @@ def default_config() -> Config:
     )
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ConfigError(f"duplicate field: {key}")
+        result[key] = value
+    return result
+
+
 def load_config(path: str | Path, overrides: Mapping[str, Any] | None = None) -> Config:
     try:
         with Path(path).open(encoding="utf-8") as stream:
-            data = json.load(stream)
+            data = json.load(stream, object_pairs_hook=_unique_object)
     except (OSError, ValueError) as exc:
         raise ConfigError(f"cannot load configuration {path}: {exc}") from exc
     return resolve_config(data, overrides)

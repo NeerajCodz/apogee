@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "frame": "world_z_up_body_z_thrust_wxyz",
+  "units": "SI",
+  "pad": {"position_m": [0, 0, 0], "orientation_wxyz": [1, 0, 0, 0]},
+  "samples": [
+    {"time_s": 0, "rocket": {"position_m": [1, 0, 3], "orientation_wxyz": [1, 0, 0, 0]}, "action": [0, 0, 0, 0], "outcome": null},
+    {"time_s": 0.05, "rocket": {"position_m": [1, 0, 2.9], "orientation_wxyz": [0.7071067811865476, 0, 0, 0.7071067811865476]}, "action": [0.1, 0, 0, 0], "outcome": null},
+    {"time_s": 0.1, "rocket": {"position_m": [0, 0, 0.5], "orientation_wxyz": [1, 0, 0, 0]}, "action": null, "outcome": "landed"}
+  ]
+}

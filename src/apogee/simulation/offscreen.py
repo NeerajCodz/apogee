@@ -41,6 +41,11 @@ def load_osmesa():
     os.environ.update(MUJOCO_GL="osmesa", PYOPENGL_PLATFORM="osmesa")
     try:
         import mujoco
+        from OpenGL import osmesa
+
+        # PyOpenGL can import without loading the native library.
+        if not osmesa.OSMesaCreateContextExt:
+            raise ImportError("OSMesaCreateContextExt is unavailable")
     except (ImportError, AttributeError, OSError, RuntimeError) as exc:
         raise RuntimeError(f"{_SETUP} {exc}") from exc
     if getattr(mujoco, "GLContext", None) is None or (
@@ -56,12 +61,21 @@ def rgb_frames(model, *, width=320, height=240):
     if any(type(n) is not int or n <= 0 for n in (width, height)):
         raise ValueError("width and height must be positive integer pixels")
     mj = load_osmesa()
+    from OpenGL.error import Error as OpenGLError
+
     camera = mj.MjvCamera()
     camera.lookat[:] = (0, 0, 2.65)
     camera.azimuth, camera.elevation, camera.distance = 115, -15, 10
     try:
         renderer = mj.Renderer(model, width=width, height=height)
-    except (ImportError, AttributeError, OSError, RuntimeError) as exc:
+    except (
+        ImportError,
+        AttributeError,
+        OSError,
+        RuntimeError,
+        OpenGLError,
+        mj.FatalError,
+    ) as exc:
         raise RuntimeError(f"{_SETUP} {exc}") from exc
 
     with renderer:

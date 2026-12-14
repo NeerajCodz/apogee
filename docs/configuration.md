@@ -17,7 +17,7 @@ save_config(config, "resolved.json")
 ```
 
 `save_config` overwrites its target; callers must choose a unique run path.
-Loading malformed JSON, unsupported schema versions, absent or unknown fields,
+Loading malformed JSON, unsupported schema versions, duplicate, absent or unknown fields,
 unknown overrides, invalid types, non-finite numbers and out-of-range values
 raises `ConfigError`. The full file must be valid before overrides; overrides
 cannot hide a missing or invalid field. No input mapping is mutated.
@@ -26,7 +26,7 @@ cannot hide a missing or invalid field. No input mapping is mutated.
 | --- | --- | --- | --- |
 | root | schema_version | version integer | 1 |
 | simulation | physics_dt_s | seconds per physics step, > 0 | 0.01 |
-| simulation | control_substeps | physics steps per control action, positive integer | 5 |
+| simulation | control_substeps | physics steps per control action, positive integer with finite control interval | 5 |
 | task | max_episode_steps | control steps, positive integer | 1000 |
 | task | landing_radius_m | maximum horizontal pad offset in metres, > 0 | 1.0 |
 | task | max_horizontal_speed_m_s | maximum touchdown horizontal speed, m/s, >= 0 | 0.5 |
@@ -38,7 +38,7 @@ cannot hide a missing or invalid field. No input mapping is mutated.
 | reward | success, crash, out_of_bounds, timeout | finite nonnegative event weights | 100, 100, 100, 10 |
 | training | algorithm | `ppo`, `sac`, or `td3`; selection does not implement these algorithms | `ppo` |
 | training | device | only `cpu` accepted in this initial schema | `cpu` |
-| training | seed | nonnegative integer | 42 |
+| training | seed | integer from 0 to 4294967295 for Stable-Baselines3 | 42 |
 | training | total_timesteps | positive control-step budget | 100000 |
 
 Version 1 is intentionally CPU-only; support for local accelerators needs an

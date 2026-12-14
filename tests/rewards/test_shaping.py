@@ -29,7 +29,9 @@ class RewardTests(unittest.TestCase):
     def test_3d_progress_and_velocity(self):
         before = replace(self.state, position_m=(3, 4, 12))  # distance = 13 m
         after = replace(self.state, position_m=(0, 0, 10), velocity_mps=(3, 4, 0))
-        result = compute_reward(replace(self.transition, previous=before, current=after, dt_s=1))
+        result = compute_reward(
+            replace(self.transition, previous=before, current=after, dt_s=1)
+        )
         self.assertEqual(result.raw["progress"], 3)
         self.assertEqual(result.raw["speed"], -5)
         worse = compute_reward(replace(self.transition, previous=after, current=before))
@@ -37,7 +39,9 @@ class RewardTests(unittest.TestCase):
 
     def test_tilt_spin_and_effort_are_penalties(self):
         state = replace(self.state, tilt_rad=0.5, angular_velocity_radps=(0, 0, 2))
-        result = compute_reward(replace(self.transition, current=state, action=(1, 1, 0, 0), dt_s=1))
+        result = compute_reward(
+            replace(self.transition, current=state, action=(1, 1, 0, 0), dt_s=1)
+        )
         self.assertEqual(result.raw["tilt"], -0.5)
         self.assertEqual(result.raw["angular_speed"], -2)
         self.assertEqual(result.raw["control_effort"], -2)
@@ -48,9 +52,14 @@ class RewardTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 result = compute_reward(replace(self.transition, outcome=outcome))
                 self.assertEqual(result.outcome, outcome)
-                terms = {name: result.raw[name] for name in ("success", "crash", "out_of_bounds", "timeout")}
+                terms = {
+                    name: result.raw[name]
+                    for name in ("success", "crash", "out_of_bounds", "timeout")
+                }
                 self.assertEqual(sum(value != 0 for value in terms.values()), 1)
-                self.assertEqual(terms[outcome.value], 1 if outcome == LandingOutcome.SUCCESS else -1)
+                self.assertEqual(
+                    terms[outcome.value], 1 if outcome == LandingOutcome.SUCCESS else -1
+                )
 
     def test_fuel_not_inferred_from_control_effort(self):
         config = RewardConfig(fuel=2)
@@ -82,8 +91,19 @@ class RewardTests(unittest.TestCase):
             RewardConfig(speed=math.inf)
 
     def test_zero_weights_disable_component(self):
-        config = RewardConfig(progress=0, speed=0, tilt=0, angular_speed=0, control_effort=0,
-                              fuel=0, time=0, success=0, crash=0, out_of_bounds=0, timeout=0)
+        config = RewardConfig(
+            progress=0,
+            speed=0,
+            tilt=0,
+            angular_speed=0,
+            control_effort=0,
+            fuel=0,
+            time=0,
+            success=0,
+            crash=0,
+            out_of_bounds=0,
+            timeout=0,
+        )
         self.assertEqual(compute_reward(self.transition, config).total, 0)
 
 

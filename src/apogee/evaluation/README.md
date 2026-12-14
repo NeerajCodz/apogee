@@ -1,35 +1,32 @@
 # Evaluation
 
-## Headless random policy baseline
+Use the [fixed-grid benchmark](benchmark.md) for comparisons. It evaluates
+random actions, the [PID controller](pid.md) or a trusted local checkpoint
+on the same [36 held-out starts](suite.md). Only a `landed` episode counts
+as success. Report failure rates, first-contact measurements and elapsed
+time alongside the landing fraction. For comparisons across training
+seeds, see [learning curves](../../../docs/evaluation-curves.md).
 
-The random policy samples each action uniformly from the experimental 3D
-Gymnasium environment's `Box` action space. It makes no rendering calls, needs
-no GPU, and is a debugging baseline rather than a trained or successful agent.
-Install the simulation dependencies and run from the repository root:
+## Headless random policy check
+
+The random runner draws starts from the environment's reset distributions
+and samples actions uniformly. From the repository root, install the locked
+dependencies and run five episodes without a display.
 
 ```sh
-uv sync --locked --extra sim --extra dev
-uv run python -m apogee.evaluation.random_policy --seed 42 --episodes 5 --scenario evaluation --max-seconds 30 > random-report.json
+uv sync --locked --extra sim --extra train --extra dev
+.venv/bin/python -m apogee.evaluation.random_policy --seed 42 --episodes 5 --scenario evaluation --max-seconds 30
 ```
 
-If your checkout does not yet have the lockfile, use the development setup
-instructions appropriate to that checkout. Report output is JSON on stdout;
-invalid arguments produce a nonzero exit status and a diagnostic on stderr.
-Use `--scenario train`, `evaluation` or `debug`. The environment's evaluation
-split is preliminary and is not a fixed, validated held-out benchmark.
+The runner prints JSON to stdout. Use `--scenario train`, `evaluation` or
+`debug`. The time limit must be a positive multiple of 0.01 s. Invalid
+arguments produce a nonzero exit status and a diagnostic on stderr.
 
-Episode `i` resets the environment with `seed + 2*i` and seeds its action space
-with `seed + 2*i + 1`; both values are included in each record. Seeds must be
-nonnegative and fit the resulting unsigned 32-bit range. Each record contains
-return, environment termination/truncation flags, outcome, control-step count,
-and elapsed simulation time; `outcome_counts` summarizes the episodes. The
-runner closes the environment even if sampling or stepping fails. Returns are
-reward sums, **not** independent success metrics. Outcomes come from the
-environment's current experimental classifier.
+Episode `i` uses reset seed `seed + 2*i` and action seed `seed + 2*i + 1`,
+starting at `i = 0`. Both must fit in unsigned 32 bits. Each record includes
+both seeds, return, termination and truncation flags, outcome, control-step
+count and simulation time. The `outcome_counts` field summarizes observed
+outcomes. Identical seeds should reproduce trajectories on the same software
+and hardware stack. Results near thresholds can change across platforms.
 
-Identical seeds are expected to reproduce rollouts on the same software and
-hardware configuration, not necessarily across MuJoCo versions or platforms.
-Avoid comparing its results to trained policies until the fixed scenario suite
-and full evaluation protocol have been implemented and versioned.
-
-Run focused tests with `PYTHONPATH=src python -m pytest -q tests/evaluation`.
+Run `.venv/bin/python -m pytest -q tests/evaluation` to verify both paths.

@@ -1,27 +1,55 @@
-# Codex cloud environment
+# Codex cloud setup
 
-This guide describes a proposed setup. It does not create a Codex cloud environment, and it is not evidence that the configuration has passed in Codex cloud.
+Create an **APOGEE** environment for `NeerajCodz/apogee` using the Universal
+Linux image, Python 3.12 (including `venv`), and Node.js 22 with Corepack.
+The setup user needs a writable Corepack shim directory and either
+`libosmesa6` preinstalled, root, or non-interactive sudo for apt.
 
-## Settings
+Set the following in the environment settings so they persist in task shells.
+The setup script also sets them before its first Python process.
 
-- Repository: `NeerajCodz/apogee`; environment name: `APOGEE`.
-- Universal image, Python 3.12, Node.js 22; enable internet access during setup.
-- Use uv 0.13.13 for Python and pnpm 10.28.2 for the future viewer. Node.js 22 and its Corepack must be available, and the Corepack shim directory must be writable by the setup user.
-- Run `bash scripts/codex-setup.sh` as the setup script. This Debian/Ubuntu script installs the Linux graphics and build libraries and the project Python extras. If a `uv.lock` exists it uses `uv sync --locked`; otherwise the resolution is not reproducible. It enables Corepack and activates the pinned pnpm version even if no frontend exists. A root pnpm lockfile triggers a frozen install. If a future workspace declares a `packageManager`, align it with the pinned version.
-
-Set these environment variables in Codex environment settings, before Python or any graphics library is imported:
-
-```env
+```text
 MUJOCO_GL=osmesa
 PYOPENGL_PLATFORM=osmesa
 PYTHONUNBUFFERED=1
 CUDA_VISIBLE_DEVICES=
 ```
 
-OSMesa is for optional offscreen rendering; simulation and CPU training must not depend on a renderer. `CUDA_VISIBLE_DEVICES` hides CUDA devices from compatible runtimes, but the training command must also explicitly choose the CPU. Linux software rendering requires the OSMesa system library.
+Allow package downloads during setup and run `bash scripts/codex-setup.sh`.
+Task execution can stay offline. The script uses uv 0.13.13, bootstrapping
+it in `~/.local/share/apogee/uv-0.13.13` if necessary. It syncs the sim,
+train and dev extras to `.venv`. A missing or stale `uv.lock` fails setup.
+Restore the committed lock or update it deliberately as described in
+[Development](development.md). Corepack prepares pnpm 10.28.2. A root
+`pnpm-lock.yaml` triggers a frozen install. Keep any future `packageManager`
+field aligned with this pin.
 
 ## Verification
 
-After setup, record the image version, commit, Python/Node/uv/pnpm versions, operating system and CPU. Run the repository's tests and an actual MuJoCo offscreen frame smoke test once those tests exist. A successful import alone is not proof that rendering or training works. Keep cloud setup evidence unverified until run on the actual cloud host.
+The script runs the CPU import and free-fall tests with `DISPLAY` unset.
+Select `device="cpu"` in training code. Rendering is optional. To check an
+actual offscreen RGB frame separately, run these commands from the root
+with the settings above. They use the installed environment directly.
 
-For local GPU experimentation, use a separate environment and explicitly choose a supported device; do not carry CPU-only settings over unintentionally.
+```bash
+.venv/bin/python -m pytest -q
+env -u DISPLAY .venv/bin/python - <<'PY'
+import mujoco
+
+model = mujoco.MjModel.from_xml_string('<mujoco><worldbody><geom type="sphere" size=".1"/></worldbody></mujoco>')
+data = mujoco.MjData(model)
+mujoco.mj_forward(model, data)
+with mujoco.Renderer(model, height=64, width=64) as renderer:
+    renderer.update_scene(data)
+    frame = renderer.render()
+    assert frame.shape == (64, 64, 3) and frame.dtype.name == "uint8"
+    print("OSMesa RGB frame OK")
+PY
+```
+
+Record the Universal image revision, commit, OS, CPU, setup log, package
+versions (`.venv/bin/python -m pip` may be absent, so use `uv pip list`),
+test outcomes and any skipped checks. Use
+`~/.local/share/apogee/uv-0.13.13/bin/uv` if setup bootstrapped uv.
+Cloud setup and offscreen rendering remain unverified until executed on the
+target host. Report those checks separately from CPU physics and training.

@@ -6,8 +6,8 @@ This guide describes a proposed setup. It does not create a Codex cloud environm
 
 - Repository: `NeerajCodz/apogee`; environment name: `APOGEE`.
 - Universal image, Python 3.12, Node.js 22; enable internet access during setup.
-- Use uv for Python and pnpm for the future viewer. Configure the viewer's pinned pnpm version when a Node workspace exists.
-- Run `bash scripts/codex-setup.sh` as the setup script. This Debian/Ubuntu script installs the Linux graphics and build libraries and the project Python extras. If a `uv.lock` exists it uses `uv sync --locked`; otherwise the resolution is not reproducible. A root pnpm lockfile triggers a frozen install and requires pnpm to already be available.
+- Use uv 0.13.13 for Python and pnpm 10.28.2 for the future viewer. Node.js 22 and its Corepack must be available, and the Corepack shim directory must be writable by the setup user.
+- Run `bash scripts/codex-setup.sh` as the setup script. This Debian/Ubuntu script installs the Linux graphics and build libraries and the project Python extras. If a `uv.lock` exists it uses `uv sync --locked`; otherwise the resolution is not reproducible. It enables Corepack and activates the pinned pnpm version even if no frontend exists. A root pnpm lockfile triggers a frozen install. If a future workspace declares a `packageManager`, align it with the pinned version.
 
 Set these environment variables in Codex environment settings, before Python or any graphics library is imported:
 

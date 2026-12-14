@@ -16,7 +16,7 @@ fi
 "${SUDO[@]}" apt-get update
 "${SUDO[@]}" apt-get install -y libgl1 libegl1 libosmesa6 libglfw3 ffmpeg build-essential
 
-python3 -m pip install --upgrade pip uv
+python3 -m pip install --upgrade pip 'uv==0.13.13'
 python3 -m uv venv --python 3.12
 if [[ -f uv.lock ]]; then
   python3 -m uv sync --locked --extra sim --extra train --extra dev
@@ -24,11 +24,15 @@ else
   python3 -m uv pip install --python .venv/bin/python -e '.[sim,train,dev]'
 fi
 
+if ! command -v corepack >/dev/null 2>&1; then
+  echo 'Corepack is required; enable it for the configured Node.js 22 installation.' >&2
+  exit 1
+fi
+corepack enable
+corepack prepare pnpm@10.28.2 --activate
+pnpm --version
+
 if [[ -f pnpm-lock.yaml ]]; then
-  if ! command -v pnpm >/dev/null 2>&1; then
-    echo 'A pnpm lockfile exists but pnpm is unavailable; install the pinned version first.' >&2
-    exit 1
-  fi
   pnpm install --frozen-lockfile
 fi
 

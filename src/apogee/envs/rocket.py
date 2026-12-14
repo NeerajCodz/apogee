@@ -1,6 +1,8 @@
 """Experimental CPU-only MuJoCo rocket landing environment."""
 
 from importlib.resources import files
+from math import acos, isfinite
+from numbers import Real
 from typing import ClassVar
 
 import gymnasium as gym
@@ -22,7 +24,16 @@ class RocketLandingEnv(gym.Env):
     metadata: ClassVar[dict] = {"render_modes": []}
 
     def __init__(self, max_seconds=30.0):
-        if not np.isfinite(max_seconds) or max_seconds <= 0:
+        real_seconds = isinstance(max_seconds, Real) and not isinstance(
+            max_seconds, bool
+        )
+        if not real_seconds:
+            raise ValueError("max_seconds must be a real number")
+        try:
+            max_seconds = float(max_seconds)
+        except OverflowError as exc:
+            raise ValueError("max_seconds is too large") from exc
+        if not isfinite(max_seconds) or max_seconds <= 0:
             raise ValueError("max_seconds must be positive and finite")
         xml = (
             files("apogee")
@@ -36,15 +47,15 @@ class RocketLandingEnv(gym.Env):
         limit = np.finfo(np.float32).max
         self.observation_space = spaces.Box(-limit, limit, (13,), dtype=np.float32)
         steps = max_seconds / self.model.opt.timestep
-        if not np.isclose(steps, round(steps), rtol=0, atol=1e-9):
+        if not isfinite(steps) or steps < 1 or abs(steps - round(steps)) > 1e-9:
             raise ValueError(
                 "max_seconds must be an integer multiple of physics timestep"
             )
         self.max_seconds = max_seconds
         self._settled = 0.0
-        self._done = False
+        self._done = True
 
-    def _obs(self):
+    def _obs(self, dtype=np.float32):
         # MuJoCo's object velocity is angular then linear in world coordinates.
         vel = np.zeros(6)
         mujoco.mj_objectVelocity(
@@ -57,9 +68,7 @@ class RocketLandingEnv(gym.Env):
                 if v < 0:
                     q *= -1
                 break
-        return np.concatenate((self.data.qpos[:3], vel[3:], q, vel[:3])).astype(
-            np.float32
-        )
+        return np.concatenate((self.data.qpos[:3], vel[3:], q, vel[:3])).astype(dtype)
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -91,7 +100,7 @@ class RocketLandingEnv(gym.Env):
         return self._obs(), {"outcome": None, "time": 0.0, "scenario": scenario}
 
     def _classify(self):
-        obs = self._obs()
+        obs = self._obs(np.float64)
         contacts = []
         support_force = 0.0
         for idx, contact in enumerate(self.data.contact[: self.data.ncon]):
@@ -148,19 +157,24 @@ class RocketLandingEnv(gym.Env):
     @staticmethod
     def _reward_state(obs):
         _w, x, y, _z = obs[6:10]
-        tilt = float(np.arccos(np.clip(1 - 2 * (x * x + y * y), -1, 1)))
+        # float32 arccos(-1) rounds above pi, outside LandingState's domain.
+        tilt = acos(np.clip(1 - 2 * (float(x) ** 2 + float(y) ** 2), -1, 1))
         return LandingState(tuple(obs[:3]), tuple(obs[3:6]), tilt, tuple(obs[10:13]))
 
     def step(self, action):
         if self._done:
-            raise RuntimeError("reset is required after episode end")
-        action = np.asarray(action, dtype=np.float64)
+            raise RuntimeError("reset is required before stepping a new episode")
+        action = np.asarray(action)
+        if action.dtype.kind not in "iuf":
+            raise ValueError("action must contain real numeric values")
         if (
             action.shape != (4,)
             or not np.isfinite(action).all()
-            or np.any(np.abs(action) > 1)
+            or np.any(action > 1)
+            or np.any(action < -1)
         ):
             raise ValueError("action must be four finite values within [-1, 1]")
+        action = action.astype(np.float64)
         previous = self._obs()
         start_time = self.data.time
         self.data.ctrl[:] = [(action[0] + 1) * 90, *list(action[1:] * 10)]

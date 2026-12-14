@@ -33,7 +33,9 @@ def test_free_body_and_named_actuators(model):
     assert model.body_mass[rocket] == pytest.approx(10.0)
     inertia = model.body_inertia[rocket]
     assert np.all(inertia > 0)
-    assert all(inertia[i] <= inertia[(i + 1) % 3] + inertia[(i + 2) % 3] for i in range(3))
+    assert all(
+        inertia[i] <= inertia[(i + 1) % 3] + inertia[(i + 2) % 3] for i in range(3)
+    )
     for name in ("main_thrust", "roll_torque", "pitch_torque", "yaw_torque"):
         assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name) >= 0
     data = mujoco.MjData(model)

@@ -60,7 +60,9 @@ function home() {
   for (const sample of record.frames) bounds.expandByPoint(sample.position);
   bounds.getCenter(controls.target);
   const radius = bounds.getSize(new Vector3()).length() / 2 + 1.5;
-  const distance = Math.max(10, radius * 3.2) / Math.min(1, camera.aspect);
+  // Reserve space below the readouts on compact portrait screens.
+  const margin = view.clientWidth < 360 ? 1.15 : 1;
+  const distance = margin * Math.max(10, radius * 3.2) / Math.min(1, camera.aspect);
   camera.position.set(0.55, 0.38, 0.78).setLength(Math.min(distance, 150000))
     .add(controls.target);
   controls.update();
@@ -81,13 +83,18 @@ resize();
 new ResizeObserver(resize).observe(view);
 el('home').onclick = home;
 
+function metres(value) {
+  // Avoid displaying numerical noise from contact as negative zero.
+  return Math.abs(value) < 0.0005 ? '0.000' : value.toFixed(3);
+}
+
 function show(time) {
   current = atTime(record, time);
   model.show(current);
   const { index, position, action, status } = current;
-  el('x').textContent = position.x.toFixed(3);
-  el('y').textContent = (-position.z).toFixed(3);
-  el('z').textContent = position.y.toFixed(3);
+  el('x').textContent = metres(position.x);
+  el('y').textContent = metres(-position.z);
+  el('z').textContent = metres(position.y);
   el('status').textContent = status.replaceAll('_', ' ');
   el('time').textContent = current.time.toFixed(3) + ' s';
   el('frame').textContent = '· ' + (index + 1) + ' / ' + record.frames.length;
@@ -142,7 +149,7 @@ async function load(file) {
       if (file.size > 16 * 1024 * 1024) throw new Error('Select a recording under 16 MiB.');
       data = JSON.parse(await file.text());
     } else {
-      const response = await fetch('./landing-v1.json');
+      const response = await fetch('./pid-debug-v1.json');
       if (!response.ok) throw new Error('Cannot load the sample. Select a local JSON recording.');
       data = await response.json();
     }
@@ -151,9 +158,9 @@ async function load(file) {
     pause();
     record = next;
     model.load(record);
-    el('name').textContent = file?.name ?? 'landing-v1.json';
-    el('type').textContent = file ? 'Local recording · v1' : 'Synthetic sample · v1';
-    el('speed').value = file ? '1' : '.025';
+    el('name').textContent = file?.name ?? 'Debug · Seed 42';
+    el('type').textContent = file ? 'Local recording · v1' : 'Simulated PID · v1';
+    el('speed').value = '1';
     el('toggle').disabled = timeline.disabled = record.frames.length === 1;
     el('reset').disabled = el('home').disabled = false;
     home();

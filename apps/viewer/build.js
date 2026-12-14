@@ -1,9 +1,9 @@
 import { copyFile, mkdir } from 'node:fs/promises';
 
-// Static ES modules. Ship the exact repository fixture and locked local dependencies.
+// Static ES modules. Ship the recorded simulation and locked local dependencies.
 await mkdir('dist/renderers', { recursive: true });
 const files = {
-  '../../tests/fixtures/telemetry/landing-v1.json': 'landing-v1.json',
+  'pid-debug-v1.json': 'pid-debug-v1.json',
   'node_modules/three/LICENSE': 'three-LICENSE.txt',
   'node_modules/three/build/three.module.js': 'three.module.js',
   'node_modules/three/build/three.core.js': 'three.core.js',

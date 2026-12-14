@@ -114,3 +114,29 @@ test('reject invalid and unsupported recordings before rendering', () => {
     assert.throws(() => recording(data), TypeError, change.toString());
   }
 });
+
+test('bundled PID episode reaches its recorded touchdown at pad height', () => {
+  const data = JSON.parse(readFileSync(new URL('./pid-debug-v1.json', import.meta.url), 'utf8'));
+  const replay = recording(data);
+  const view = createScene();
+  view.load(replay);
+  assert.equal(replay.start, 0);
+  assert.equal(replay.frames.length, 71);
+  assert.ok(Math.abs(replay.end - 3.5) < 1e-8);
+  near(replay.frames[0].position, [0, 3, 0]);
+  for (const [i, frame] of replay.frames.entries()) {
+    assert.ok(Math.abs(frame.time - i * 0.05) < 1e-8);
+    assert.equal(frame.action === null, i === replay.frames.length - 1);
+  }
+  assert.equal(atTime(replay, replay.end - 0.001).status, 'in progress');
+  const final = atTime(replay, replay.end);
+  assert.equal(final.status, 'landed');
+  view.show(final);
+  const feet = view.rocket.children.filter(part => part.name === 'foot');
+  assert.equal(feet.length, 4);
+  for (const foot of feet) {
+    // The soft MuJoCo contact model permits a small amount of compression.
+    const bottom = foot.getWorldPosition(new Vector3()).y - foot.geometry.parameters.radius;
+    assert.ok(Math.abs(bottom - view.pad.position.y) < 0.001);
+  }
+});

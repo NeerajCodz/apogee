@@ -36,6 +36,7 @@ class RewardDiagnosticsTests(unittest.TestCase):
                 result = compute_reward(step, config)
                 self.assertEqual(result.outcome, outcome)
                 self.assertEqual(result.raw, baseline.raw)
+                self.assertEqual(result.weighted, zero | {key: 7 * baseline.raw[key]})
                 self.assertEqual(result.total, 7 * baseline.raw[key])
                 self.assertEqual(result.total, sum(result.weighted.values()))
 

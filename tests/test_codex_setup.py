@@ -18,7 +18,9 @@ case "$cmd" in
     uv)
         if [[ "$1" == --version ]]; then echo "uv 0.13.13 (test)"; fi
         if [[ "$1" == sync ]]; then exit "${SYNC_STATUS:-0}"; fi ;;
-    pnpm) echo "${PNPM_VERSION:-10.28.2}" ;;
+    pnpm)
+        if [[ "$1" == --version ]]; then echo "${PNPM_VERSION:-10.28.2}"; fi
+        if [[ "$*" == *install* ]]; then exit "${INSTALL_STATUS:-0}"; fi ;;
     python3.12|python)
         [[ "$MUJOCO_GL" == osmesa && "$PYOPENGL_PLATFORM" == osmesa ]]
         [[ -z "${DISPLAY+x}" && -z "$CUDA_VISIBLE_DEVICES" && "$PYTHONUNBUFFERED" == 1 ]] ;;
@@ -47,13 +49,19 @@ class TestCodexSetup(unittest.TestCase):
         self.lock = self.root / "uv.lock"
         self.lock.write_text("fixture")
 
-    def run_setup(self, status=0, **settings):
+    def viewer(self):
+        folder = self.root / "apps/viewer"
+        folder.mkdir(parents=True)
+        (folder / "package.json").write_text("{}")
+        return folder / "pnpm-lock.yaml"
+
+    def run_setup(self, status=0, *, args=(), **settings):
         log = self.root / "calls"
         log.write_text("")
         env = dict(PATH=str(self.bin), HOME=str(self.root), LOG=str(log), **settings)
         env.update(DISPLAY=":1", CUDA_VISIBLE_DEVICES="0", MUJOCO_GL="egl")
         result = subprocess.run(
-            ["/bin/bash", self.script],
+            ["/bin/bash", self.script, *args],
             check=False,
             env=env,
             text=True,
@@ -63,12 +71,14 @@ class TestCodexSetup(unittest.TestCase):
         return log.read_text()
 
     def test_headless_locked_sync_without_frontend(self):
+        for tool in ("node", "corepack", "pnpm"):
+            (self.bin / tool).unlink()
         calls = self.run_setup()
         self.assertIn(
             "uv sync --locked --python python3.12 --extra sim --extra train --extra dev",
             calls,
         )
-        self.assertIn("corepack prepare pnpm@10.28.2 --activate", calls)
+        self.assertNotIn("corepack", calls)
         self.assertIn("python -m pytest -q tests/test_tooling_smoke.py", calls)
         self.assertNotIn("apt-get", calls)
         self.assertNotIn("pnpm install", calls)
@@ -78,6 +88,36 @@ class TestCodexSetup(unittest.TestCase):
         calls = self.run_setup(OSMESA_STATUS="absent")
         self.assertIn("apt-get install -y --no-install-recommends libosmesa6", calls)
         self.assertIn("pnpm install --frozen-lockfile", calls)
+
+    def test_viewer_and_root_use_their_own_locks(self):
+        self.viewer().write_text("fixture")
+        calls = self.run_setup()
+        self.assertIn("corepack prepare pnpm@10.28.2 --activate", calls)
+        self.assertIn("pnpm --dir apps/viewer install --frozen-lockfile", calls)
+        self.assertNotIn("pnpm install", calls)
+        (self.root / "pnpm-lock.yaml").write_text("fixture")
+        self.assertEqual(self.run_setup().count("install --frozen-lockfile"), 2)
+
+    def test_missing_or_empty_viewer_lock_stops_before_setup(self):
+        lock = self.viewer()
+        self.assertEqual(self.run_setup(1), "")
+        lock.touch()
+        self.assertEqual(self.run_setup(1), "")
+
+    def test_failed_frozen_install_stops_before_smoke(self):
+        self.viewer().write_text("fixture")
+        self.assertNotIn("pytest", self.run_setup(9, INSTALL_STATUS="9"))
+
+    def test_skip_frontend_with_viewer_and_root(self):
+        self.viewer()
+        (self.root / "pnpm-lock.yaml").write_text("fixture")
+        for tool in ("node", "corepack", "pnpm"):
+            (self.bin / tool).unlink()
+        calls = self.run_setup(args=("--no-frontend",))
+        self.assertIn("uv sync --locked", calls)
+        self.assertIn("python -m pytest", calls)
+        self.assertEqual(self.run_setup(1, args=("--wrong",)), "")
+        self.assertEqual(self.run_setup(1, args=("--no-frontend", "extra")), "")
 
     def test_bootstrap_when_uv_is_missing(self):
         tools = self.root / ".local/share/apogee/uv-0.13.13/bin"
@@ -92,6 +132,7 @@ class TestCodexSetup(unittest.TestCase):
         self.assertNotIn("pytest", self.run_setup(7, SYNC_STATUS="7"))
 
     def test_wrong_tool_versions(self):
+        self.viewer().write_text("fixture")
         self.assertNotIn("uv sync", self.run_setup(1, NODE_VERSION="v24.0.0"))
         self.assertNotIn("pytest", self.run_setup(1, PNPM_VERSION="10.28.20"))
 

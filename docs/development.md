@@ -37,7 +37,23 @@ install the appropriate system libraries (including `libosmesa6`) and configure
 `MUJOCO_GL=osmesa` before importing MuJoCo. Some OpenGL integrations also need
 `PYOPENGL_PLATFORM=osmesa`. Rendering is not tested by this workflow.
 
-The future viewer will use Node 22 and pnpm when it is initialized. These files
-do not configure a Codex cloud environment; configure that separately in Codex
-settings. Cloud setup and platform-specific rendering remain to be verified on
-their actual hosts.
+## Cloud setup and release evidence
+
+For the Universal image, follow the [cloud setup guide](codex-cloud.md).
+Configure persistent CPU and headless settings in the environment, then run
+`bash scripts/codex-setup.sh` during the network-enabled setup phase. This
+requires Node.js 22 and Corepack for pnpm 10.28.2. Local Python-only checks
+above do not require the viewer toolchain.
+
+After setup, check the installed environment without a package download.
+
+```sh
+uv lock --check --offline
+uv pip check --offline
+env -u DISPLAY CUDA_VISIBLE_DEVICES='' .venv/bin/python -m pytest -q tests/test_tooling_smoke.py
+```
+
+Record the exact revision and [CPU checks run](https://github.com/NeerajCodz/apogee/actions)
+in the [release checklist](release-checklist.md). Check the frame example in
+the cloud guide separately before reporting OSMesa support. A clean install
+on one Linux host does not establish support for another image.

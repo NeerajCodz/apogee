@@ -1,3 +1,9 @@
-# Environments
+# Experimental 3D landing environment
 
-Gymnasium environment implementations will live here. The initial target is a native 3D rocket landing environment.
+Import `apogee.envs`, then `gym.make("Apogee/RocketLanding-v0")`. The scene XML is bundled as package data; the copy in `assets/mujoco/` must stay identical. It is headless and has no renderer. Run from a source checkout with `PYTHONPATH=src pytest tests/envs`.
+
+The 13 float32 observations are world pad-relative position (m), linear velocity (m/s), body-to-world quaternion (wxyz), and angular velocity in world axes (rad/s). Quaternion sign uses the first nonzero component as positive. The observation space uses finite float32 representable limits; these are not normalization bounds and do not imply all representable states are physically plausible. Actions are [throttle, roll, pitch, yaw] in [-1,1], rejected if invalid; throttle maps to 0–180 N and torque axes to ±10 N m. Physics is 0.01 s with up to 5 substeps; episode time reports the actual step at termination.
+
+Resets use a seeded upright position uniformly sampled from x/y ±0.5 m and z 3–4 m with zero velocity. Reset option `scenario` selects `train` (default, z 3–4 m), `evaluation` (held-out z 4.5–5.5 m) or fixed `debug` (0, 0, 3 m). These preliminary distributions are not a fixed benchmark; publish a separate held-out seed manifest before reporting results. A safe touchdown requires foot-pad contact, x/y offset ≤1 m, horizontal and vertical speed ≤0.5 m/s, tilt ≤10 degrees and angular speed ≤0.2 rad/s continuously for 0.25 s. Unsafe foot-pad, foot-ground or body-pad/ground contact is a crash; crash takes precedence over landed, bounds and timeout. Bounds are ±20 m horizontally, z -2 to 30 m; the default timeout is 30 s. Ended environments must be reset.
+
+Reward shaping is provided by `apogee.rewards`; `info` contains raw and weighted components and the classified outcome. This initial implementation needs more contact and numerical validation, a richer reset scenario suite, and explicit evaluation before claiming a reliable simulator.

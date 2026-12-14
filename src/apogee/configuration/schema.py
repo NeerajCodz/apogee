@@ -97,6 +97,10 @@ def _number(
 def _integer(value: Any, path: str, *, minimum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise ConfigError(f"{path} must be an integer >= {minimum}")
+    try:
+        json.dumps(value)  # Python overrides bypass the JSON decoder's digit limit.
+    except ValueError as exc:
+        raise ConfigError(f"{path} exceeds the JSON integer limit") from exc
     return value
 
 
@@ -180,11 +184,13 @@ def _parse(raw: Mapping[str, Any]) -> Config:
             for field in fields(Reward)
         )
     )
-    if train["algorithm"] not in ("ppo", "sac", "td3") or not isinstance(
-        train["algorithm"], str
+    if not isinstance(train["algorithm"], str) or train["algorithm"] not in (
+        "ppo",
+        "sac",
+        "td3",
     ):
         raise ConfigError("training.algorithm must be one of ppo, sac, td3")
-    if train["device"] != "cpu":
+    if not isinstance(train["device"], str) or train["device"] != "cpu":
         raise ConfigError("training.device must be cpu in schema v1")
     training = Training(
         train["algorithm"],

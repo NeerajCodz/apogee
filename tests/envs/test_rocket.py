@@ -35,9 +35,7 @@ def test_contact_classification_and_precedence():
     env.data.qpos[:3] = (0, 0, 1.19)
     env.data.qvel[:] = 0
     mujoco.mj_forward(env.model, env.data)
-    for _ in range(24):
-        assert env._classify() is None
-    assert env._classify() == "landed"
+    assert env._classify() is None
     env.data.qpos[:3] = (0, 0, 0.99)
     mujoco.mj_forward(env.model, env.data)
     assert env._classify() == "crashed"
@@ -145,3 +143,37 @@ def test_simulated_safe_and_unsafe_touchdown():
         if terminated or truncated:
             break
     assert info["outcome"] == "crashed"
+
+
+def test_near_hover_does_not_count_as_supported_landing():
+    import mujoco
+
+    env = RocketLandingEnv(max_seconds=1.0)
+    env.reset(options={"scenario": "debug"})
+    env.data.qpos[:3] = [0, 0, 1.2]
+    mujoco.mj_forward(env.model, env.data)
+    throttle = 98.099 / 90 - 1
+    for _ in range(10):
+        _, _, terminated, truncated, info = env.step([throttle, 0, 0, 0])
+        if terminated or truncated:
+            break
+    assert info["outcome"] is None
+    assert env._settled == 0
+
+
+def test_horizon_is_whole_physics_steps():
+    with pytest.raises(ValueError, match="integer multiple"):
+        RocketLandingEnv(max_seconds=0.015)
+
+
+def test_rotated_world_velocity():
+    import mujoco
+
+    env = RocketLandingEnv()
+    env.reset()
+    env.data.qpos[3:7] = [2**-0.5, 0, 2**-0.5, 0]
+    env.data.qvel[:] = [1, 2, 3, 1, 0, 0]
+    mujoco.mj_forward(env.model, env.data)
+    obs = env._obs()
+    np.testing.assert_allclose(obs[3:6], [1, 2, 3], atol=1e-6)
+    np.testing.assert_allclose(obs[10:13], [0, 0, -1], atol=1e-6)

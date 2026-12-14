@@ -35,6 +35,11 @@ class RocketLandingEnv(gym.Env):
         self.action_space = spaces.Box(-1.0, 1.0, (4,), dtype=np.float32)
         limit = np.finfo(np.float32).max
         self.observation_space = spaces.Box(-limit, limit, (13,), dtype=np.float32)
+        steps = max_seconds / self.model.opt.timestep
+        if not np.isclose(steps, round(steps), rtol=0, atol=1e-9):
+            raise ValueError(
+                "max_seconds must be an integer multiple of physics timestep"
+            )
         self.max_seconds = max_seconds
         self._settled = 0.0
         self._done = False
@@ -88,12 +93,18 @@ class RocketLandingEnv(gym.Env):
     def _classify(self):
         obs = self._obs()
         contacts = []
-        for contact in self.data.contact[: self.data.ncon]:
+        support_force = 0.0
+        for idx, contact in enumerate(self.data.contact[: self.data.ncon]):
             names = [
                 mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, x)
                 for x in (contact.geom1, contact.geom2)
             ]
-            contacts.append(set(names))
+            pair = set(names)
+            contacts.append(pair)
+            if "pad" in pair and any(n and n.startswith("foot_") for n in pair):
+                force = np.zeros(6)
+                mujoco.mj_contactForce(self.model, self.data, idx, force)
+                support_force += max(0.0, float(force[0]))
         body_contact = any(
             "rocket_body" in p and ("pad" in p or "ground" in p) for p in contacts
         )
@@ -117,7 +128,14 @@ class RocketLandingEnv(gym.Env):
         if body_contact or outside or (leg_pad and not safe):
             return "crashed"
         self._settled = (
-            self._settled + self.model.opt.timestep if leg_pad and safe else 0.0
+            self._settled + self.model.opt.timestep
+            if leg_pad
+            and safe
+            and support_force
+            >= 0.05
+            * self.model.body_mass[self.rocket]
+            * np.linalg.norm(self.model.opt.gravity)
+            else 0.0
         )
         if self._settled >= 0.25 - 1e-9:
             return "landed"

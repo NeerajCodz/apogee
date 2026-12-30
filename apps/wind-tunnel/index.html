@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · Wind Tunnel &amp; Materials Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#3fdcc5" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">WIND TUNNEL &amp; MATERIALS LAB</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Simulator</a>
+      <a class="nav-pill active" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel Lab</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Training Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <span id="backend-badge" class="status-pill offline">
+        <span class="dot"></span>
+        <span id="backend-label">Analytical Aero Solver</span>
+      </span>
+      <button id="btn-reset-rig" class="btn-ghost">Reset Test Rig</button>
+    </div>
+  </header>
+
+  <main class="lab-grid">
+    <!-- Left Column: Test Rig Controls -->
+    <aside class="panel panel-left" aria-label="Wind Tunnel Controls">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>AIRFRAME &amp; MASS</h2>
+          <span id="stability-pill" class="chip stable">STABLE</span>
+        </div>
+
+        <div class="field">
+          <label for="wt-material">Structural Material Preset</label>
+          <select id="wt-material">
+            <option value="al_li_2195" selected>Al-Li 2195 Alloy (2700 kg/m³)</option>
+            <option value="steel_304l">304L Stainless Steel (8000 kg/m³)</option>
+            <option value="carbon_composite">Carbon-Epoxy Composite (1580 kg/m³)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="wt-planet">Atmosphere Model</label>
+          <select id="wt-planet">
+            <option value="earth" selected>Earth ISA Standard</option>
+            <option value="mars">Mars CO₂ Thin Atmosphere</option>
+            <option value="moon">Lunar Vacuum (ρ = 0)</option>
+          </select>
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-prop">Propellant Fill %</label><output id="out-prop">45%</output></div>
+          <input id="sl-prop" type="range" min="0" max="100" step="1" value="45">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>TUNNEL FLOW CONDITIONS</h2>
+          <span id="mach-badge" class="mono-dim">M 0.24</span>
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-aoa">Angle of Attack (α)</label><output id="out-aoa">+12.0°</output></div>
+          <input id="sl-aoa" type="range" min="-30" max="30" step="0.5" value="12">
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-speed">Freestream Wind Speed</label><output id="out-speed">80 m/s</output></div>
+          <input id="sl-speed" type="range" min="0" max="150" step="1" value="80">
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-alt">Test Altitude</label><output id="out-alt">2.5 km</output></div>
+          <input id="sl-alt" type="range" min="0" max="30" step="0.5" value="2.5">
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-fin">Grid Fin Deflection</label><output id="out-fin">+6.0°</output></div>
+          <input id="sl-fin" type="range" min="-20" max="20" step="0.5" value="6">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>VISUALIZATION LAYERS</h2>
+        </div>
+        <label class="toggle-row"><input id="chk-streamlines" type="checkbox" checked><span>3D Velocity Streamline Particles</span></label>
+        <label class="toggle-row"><input id="chk-vectors" type="checkbox" checked><span>Lift, Drag &amp; Moment Vectors</span></label>
+        <label class="toggle-row"><input id="chk-markers" type="checkbox" checked><span>Live CoM (Gold) &amp; CoP (Cyan) Markers</span></label>
+        <label class="toggle-row"><input id="chk-cutaway" type="checkbox" checked><span>Propellant Tank X-Ray Cutaway</span></label>
+        <label class="toggle-row"><input id="chk-sweep" type="checkbox"><span>Auto-Oscillate AoA Sweep</span></label>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MATERIAL PROPERTIES</h2>
+        </div>
+        <div class="mat-specs">
+          <div><span>Density</span><b id="spec-density">2,700 kg/m³</b></div>
+          <div><span>Yield Strength</span><b id="spec-yield">540 MPa</b></div>
+          <div><span>Elastic Modulus</span><b id="spec-modulus">76 GPa</b></div>
+          <div><span>Dry Mass</span><b id="spec-dry">4,200 kg</b></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: 3D Wind Tunnel Test Section -->
+    <section class="viewport-col" aria-label="3D Wind Tunnel Test Section">
+      <div id="wt-viewport" role="img" aria-label="3D Wind Tunnel Booster Rig with Live Streamlines"></div>
+
+      <div class="wt-hud-top">
+        <div class="hud-metric">
+          <span>STATIC STABILITY MARGIN</span>
+          <strong id="hud-margin">+2.45 m (+2.04 cal)</strong>
+        </div>
+        <div class="hud-metric">
+          <span>DYNAMIC PRESSURE q</span>
+          <strong id="hud-q">3.06 kPa</strong>
+        </div>
+        <div class="hud-metric">
+          <span>AIR DENSITY ρ</span>
+          <strong id="hud-rho">0.957 kg/m³</strong>
+        </div>
+        <div class="hud-metric">
+          <span>MACH NUMBER</span>
+          <strong id="hud-mach">0.242</strong>
+        </div>
+      </div>
+
+      <div class="wt-legend">
+        <span><i class="dot gold"></i>CoM</span>
+        <span><i class="dot cyan"></i>CoP</span>
+        <span><i class="dot amber"></i>Drag Force</span>
+        <span><i class="dot emerald"></i>Lift / Normal Force</span>
+        <span><i class="dot violet"></i>Pitching Moment</span>
+      </div>
+    </section>
+
+    <!-- Right Column: Aerodynamic Loads, Inertia & SVG Polars -->
+    <aside class="panel panel-right" aria-label="Aerodynamic Polar Analysis">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>FORCE &amp; MOMENT BALANCE</h2>
+          <span class="mono-dim">BODY / WIND</span>
+        </div>
+        <div class="readout-grid">
+          <div class="cell"><span>DRAG FORCE</span><b id="r-drag">0.0 kN</b></div>
+          <div class="cell"><span>LIFT FORCE</span><b id="r-lift">0.0 kN</b></div>
+          <div class="cell"><span>PITCH MOMENT</span><b id="r-moment">0.0 kN·m</b></div>
+          <div class="cell"><span>L/D RATIO</span><b id="r-ld">0.00</b></div>
+          <div class="cell"><span>TOTAL MASS</span><b id="r-mass">0 kg</b></div>
+          <div class="cell"><span>CoM HEIGHT</span><b id="r-com">0.00 m</b></div>
+          <div class="cell"><span>CoP HEIGHT</span><b id="r-cop">0.00 m</b></div>
+          <div class="cell"><span>INERTIA I_yy</span><b id="r-iyy">0 kg·m²</b></div>
+        </div>
+      </div>
+
+      <div class="panel-section chart-block">
+        <div class="section-head">
+          <h2>C_D &amp; C_L POLAR (−30° .. +30°)</h2>
+          <span class="legend-inline"><i class="lg-amber"></i>C_D <i class="lg-emerald"></i>C_L</span>
+        </div>
+        <svg id="svg-polar" class="eng-chart" viewBox="0 0 310 175" role="img" aria-label="Drag and Lift coefficient polar plot"></svg>
+      </div>
+
+      <div class="panel-section chart-block">
+        <div class="section-head">
+          <h2>CoM vs CoP STABILITY ENVELOPE</h2>
+          <span class="legend-inline"><i class="lg-gold"></i>CoM <i class="lg-cyan"></i>CoP</span>
+        </div>
+        <svg id="svg-stability" class="eng-chart" viewBox="0 0 310 165" role="img" aria-label="Center of Mass vs Center of Pressure across propellant fill"></svg>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

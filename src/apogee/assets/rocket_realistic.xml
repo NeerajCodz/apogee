@@ -1,0 +1,38 @@
+<mujoco model="apogee_realistic_rocket_landing">
+  <!-- SI units; inertial frame and rocket body both use right-handed +Z up. -->
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.005" gravity="0 0 -9.80665" integrator="implicitfast"/>
+  <default>
+    <geom friction="1.15 0.015 0.001" condim="3"/>
+    <default class="landing_foot">
+      <!-- Critically damped crush-core/hydraulic contact (40 ms time constant, damping ratio 1.0). -->
+      <geom friction="1.25 0.02 0.002" solref="0.04 1.0" solimp="0.9 0.96 0.005"/>
+    </default>
+  </default>
+  <worldbody>
+    <!-- Concrete pad top is at z=0.0 m (radius 15 m); surrounding apron is at z=-0.10 m. -->
+    <geom name="ground" type="plane" pos="0 0 -0.10" size="300 300 0.1" rgba="0.22 0.24 0.26 1"/>
+    <geom name="pad" type="cylinder" pos="0 0 -0.05" size="15.0 0.05" rgba="0.46 0.47 0.49 1"/>
+
+    <!-- APOGEE Mk-II reusable booster: hull z in [-6.0, +6.0], nozzle z=-6.75, feet bottom z=-7.20. -->
+    <body name="rocket" pos="0 0 42.2">
+      <freejoint name="rocket_free"/>
+      <!-- Non-zero initial inertial pos ensures MuJoCo compiles body_simple=0 with a full
+           coupled 6x6 mass matrix so dynamic body_mass/body_ipos/body_inertia updates work. -->
+      <inertial pos="0 0 -0.95" mass="3430.0" diaginertia="48500.0 48500.0 1180.0"/>
+
+      <!-- Primary fuselage & engine nozzle collision bodies (contact => crash). -->
+      <geom name="rocket_body" type="cylinder" pos="0 0 0" size="0.60 6.0" rgba="0.86 0.88 0.90 1"/>
+      <geom name="rocket_nozzle" type="cylinder" pos="0 0 -6.30" size="0.34 0.45" rgba="0.25 0.24 0.26 1"/>
+
+      <!-- Four wide-stance carbon-fiber landing footpads at r=2.4 m, bottom surface at z=-7.20 m. -->
+      <geom name="foot_x_pos" class="landing_foot" type="sphere" pos="2.40 0 -7.05" size="0.15" rgba="0.15 0.16 0.18 1"/>
+      <geom name="foot_x_neg" class="landing_foot" type="sphere" pos="-2.40 0 -7.05" size="0.15" rgba="0.15 0.16 0.18 1"/>
+      <geom name="foot_y_pos" class="landing_foot" type="sphere" pos="0 2.40 -7.05" size="0.15" rgba="0.15 0.16 0.18 1"/>
+      <geom name="foot_y_neg" class="landing_foot" type="sphere" pos="0 -2.40 -7.05" size="0.15" rgba="0.15 0.16 0.18 1"/>
+
+      <site name="nozzle_site" pos="0 0 -6.75" size="0.08"/>
+      <site name="rcs_site" pos="0 0 5.20" size="0.06"/>
+    </body>
+  </worldbody>
+</mujoco>

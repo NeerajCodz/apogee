@@ -84,7 +84,7 @@ let replayCurrent = null;
 let loadId = 0;
 
 let playing = true;
-let cameraMode = 'orbit'; // 'orbit' | 'chase' | 'pad' | 'engine'
+let cameraMode = 'chase'; // 'orbit' | 'chase' | 'pad' | 'engine'
 const overlayState = { comCop: false, forces: false, cutaway: false, trail: true, particles: true };
 
 let sparkAlt = [];
@@ -135,18 +135,24 @@ const _camPos = new Vector3();
 const _nozzleTmp = new Vector3();
 const _dirTmp = new Vector3();
 
+function snapChaseCamera(pos) {
+  controls.target.set(pos.x, pos.y - 1.4, pos.z);
+  camera.position.set(pos.x + 19, Math.max(4.0, pos.y + 4.5), pos.z + 22);
+  controls.update();
+}
+
 function updateCamera(dt) {
   const frame = appMode === 'live' ? liveFrame : replayCurrent;
   if (!frame) return;
   const pos = frame.position;
-  const smooth = 1 - Math.exp(-dt * 6.5);
+  const smooth = 1 - Math.exp(-dt * 7.5);
   const isV1 = appMode === 'replay' && replayRecord?.schemaVersion === 1;
   const scale = isV1 ? 0.25 : 1.0;
 
   if (cameraMode === 'chase') {
-    _camTarget.copy(pos);
+    _camTarget.set(pos.x, Math.max(2.0 * scale, pos.y - 1.4 * scale), pos.z);
     controls.target.lerp(_camTarget, smooth);
-    _camPos.set(pos.x + 22 * scale, Math.max(2.5, pos.y + 8 * scale), pos.z + 24 * scale);
+    _camPos.set(pos.x + 19 * scale, Math.max(3.5 * scale, pos.y + 4.5 * scale), pos.z + 22 * scale);
     camera.position.lerp(_camPos, smooth);
   } else if (cameraMode === 'pad') {
     _camTarget.set(pos.x, Math.max(1.5, pos.y - 1.5 * scale), pos.z);
@@ -167,17 +173,21 @@ function updateCamera(dt) {
 function homeView() {
   cameraMode = 'orbit';
   syncCameraButtons();
+  const halfFov = ((camera.fov || 42) * Math.PI) / 360;
   if (appMode === 'replay' && replayRecord) {
     const bounds = new Box3().expandByPoint(replayRecord.pad.position);
     for (const f of replayRecord.frames) bounds.expandByPoint(f.position);
     bounds.getCenter(controls.target);
     const radius = bounds.getSize(new Vector3()).length() / 2 + 2.0;
-    const dist = Math.max(10, radius * 2.5) / Math.min(1, camera.aspect);
-    camera.position.set(0.62, 0.36, 0.72).setLength(Math.min(dist, 2500)).add(controls.target);
+    const dist = Math.max(10, (radius / Math.tan(halfFov)) * 1.25) / Math.min(1, camera.aspect);
+    camera.position.set(0.62, 0.36, 0.72).normalize().multiplyScalar(Math.min(dist, 2500)).add(controls.target);
   } else {
-    const alt = liveFrame?.position.y ?? 35;
-    controls.target.set(0, Math.min(28, alt * 0.45), 0);
-    camera.position.set(34, Math.max(18, alt * 0.52), 42);
+    const pos = liveFrame?.position ?? new Vector3(0, 62, 0);
+    const alt = Math.max(14, pos.y);
+    const span = alt + 20;
+    const dist = Math.max(46, (span / (2 * Math.tan(halfFov))) * 1.18) / Math.min(1, camera.aspect);
+    controls.target.set(pos.x * 0.4, alt * 0.48, pos.z * 0.4);
+    camera.position.set(0.58, 0.28, 0.76).normalize().multiplyScalar(dist).add(controls.target);
   }
   controls.update();
 }
@@ -384,7 +394,9 @@ async function resetLiveSimulation() {
   el('frame').textContent = serverOnline ? 'MUJOCO LIVE' : 'CLIENT 6-DOF';
   playing = true;
   el('toggle').textContent = 'Pause';
-  homeView();
+  cameraMode = 'chase';
+  syncCameraButtons();
+  snapChaseCamera(frame.position);
 }
 
 async function stepLiveOnce(dt = 0.05) {

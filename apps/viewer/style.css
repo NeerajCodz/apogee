@@ -142,6 +142,11 @@ body {
   gap: 3px;
 }
 
+.manual-hint[hidden],
+[hidden] {
+  display: none !important;
+}
+
 .manual-hint kbd {
   background: rgba(0, 0, 0, 0.45);
   border: 1px solid rgba(255, 170, 120, 0.45);

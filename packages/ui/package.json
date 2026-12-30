@@ -1,0 +1,18 @@
+{
+  "name": "@apogee/ui",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reusable 3D PBR rocket visualization, particle physics, landing complex, vector overlays, 6-DOF fallback physics, and aerospace HUD toolkit for APOGEE apps.",
+  "exports": {
+    ".": "./src/index.js",
+    "./textures.js": "./src/textures.js",
+    "./rocket_mesh.js": "./src/rocket_mesh.js",
+    "./environment.js": "./src/environment.js",
+    "./particles.js": "./src/particles.js",
+    "./vectors.js": "./src/vectors.js",
+    "./live_physics.js": "./src/live_physics.js",
+    "./hud.js": "./src/hud.js",
+    "./styles/tokens.css": "./styles/tokens.css"
+  }
+}

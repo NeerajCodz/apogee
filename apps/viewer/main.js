@@ -1,4 +1,4 @@
-import { Box3, PerspectiveCamera, WebGLRenderer, Vector3 } from 'three';
+import { ACESFilmicToneMapping, Box3, PCFSoftShadowMap, PerspectiveCamera, SRGBColorSpace, WebGLRenderer, Vector3 } from 'three';
 import { OrbitControls } from './OrbitControls.js';
 import { SVGRenderer } from './renderers/SVGRenderer.js';
 import { atTime, recording } from './replay.js';
@@ -17,7 +17,12 @@ function rendererForScreen() {
   if (context) {
     const renderer = new WebGLRenderer({ canvas, context, antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    el('engine').textContent = 'Three.js · WebGL 2';
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = PCFSoftShadowMap;
+    renderer.toneMapping = ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    renderer.outputColorSpace = SRGBColorSpace;
+    el('engine').textContent = 'Three.js · WebGL 2 PBR';
     return renderer;
   }
   // Software projection for browsers without WebGL 2.
@@ -26,6 +31,7 @@ function rendererForScreen() {
 }
 
 const renderer = rendererForScreen();
+model.attachRenderer(renderer);
 renderer.setClearColor(0x0a1923);
 view.append(renderer.domElement);
 const controls = new OrbitControls(camera, renderer.domElement);

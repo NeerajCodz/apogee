@@ -1,0 +1,185 @@
+/* Shared APOGEE Aerospace Mission Control Design Tokens */
+:root {
+  color-scheme: dark;
+  --bg-0: #060b12;
+  --bg-1: #0b131e;
+  --bg-2: #111d2c;
+  --bg-elevated: #162537;
+  --glass: rgba(9, 17, 27, 0.80);
+  --glass-strong: rgba(8, 15, 24, 0.92);
+  --border: #203447;
+  --border-strong: #324f68;
+  --text: #eef5fa;
+  --text-dim: #bfd0de;
+  --muted: #8ea6b8;
+  --accent: #ff7a3d;
+  --accent-hover: #ff915c;
+  --cyan: #3fd8f4;
+  --emerald: #38e0a8;
+  --amber: #ffb838;
+  --violet: #9b8aff;
+  --danger: #ff5647;
+  --line: #203447;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-0);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.apogee-app-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.apogee-app-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.apogee-app-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.apogee-app-tab.active {
+  color: #160e07;
+  background: var(--accent);
+}
+
+.apogee-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font: 600 11px var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  color: var(--text-dim);
+}
+
+.apogee-pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+}
+
+.apogee-pill.live::before {
+  background: var(--emerald);
+  box-shadow: 0 0 8px var(--emerald);
+}
+
+.apogee-pill.warn::before {
+  background: var(--amber);
+  box-shadow: 0 0 8px var(--amber);
+}
+
+.apogee-pill.danger::before {
+  background: var(--danger);
+  box-shadow: 0 0 8px var(--danger);
+}
+
+.apogee-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  color: var(--text);
+  font: 600 12.5px var(--font-sans);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 100ms ease;
+}
+
+.apogee-btn:hover:enabled {
+  border-color: var(--cyan);
+  background: var(--bg-elevated);
+}
+
+.apogee-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.apogee-btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #1c1007;
+  font-weight: 700;
+}
+
+.apogee-btn.primary:hover:enabled {
+  background: var(--accent-hover);
+}
+
+.apogee-btn.active {
+  border-color: var(--cyan);
+  background: rgba(63, 216, 244, 0.16);
+  color: #dff9ff;
+}
+
+.apogee-select,
+.apogee-input {
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-1);
+  color: var(--text);
+  font: 500 12.5px var(--font-sans);
+}
+
+.apogee-slider {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.apogee-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}

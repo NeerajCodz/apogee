@@ -31,39 +31,60 @@
     </div>
 
     <nav class="app-switcher" aria-label="APOGEE Applications">
-      <a class="nav-pill active" data-app="apogee" href="/apogee/">APOGEE Simulator</a>
-      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel Lab</a>
-      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Training Lab</a>
+      <a class="nav-pill active" data-app="apogee" href="/apogee/">APOGEE Sim</a>
+      <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Mission Planner</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
       <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
     </nav>
 
     <div class="header-actions">
+      <button id="btn-audio" class="btn-ghost audio-btn" aria-pressed="false" title="Toggle procedural Web Audio rocket sound engine">Audio: OFF</button>
       <span id="backend-badge" class="status-pill offline" title="Simulation backend status">
         <span class="dot"></span>
         <span id="backend-label">Standalone 6-DOF</span>
       </span>
-      <button id="btn-export" class="btn-ghost" title="Export current flight as Telemetry v2 JSON">Export JSON</button>
-      <button id="btn-import" class="btn-ghost" title="Import Telemetry v1 or v2 JSON">Import JSON</button>
+      <button id="btn-export" class="btn-ghost" title="Export current flight as Telemetry v2 JSON">Export</button>
+      <button id="btn-import" class="btn-ghost" title="Import Telemetry v1 or v2 JSON">Import</button>
       <input id="file-input" type="file" accept=".json,application/json" hidden>
     </div>
   </header>
 
   <main class="studio-grid">
-    <!-- Left Column: Vehicle, Environment & Guidance Configuration -->
+    <!-- Left Column: Scenarios, Guidance, Environment, Fault Injection & Overlays -->
     <aside class="panel panel-left" aria-label="Flight Configuration">
       <div class="panel-section">
         <div class="section-head">
-          <h2>FLIGHT MODE</h2>
+          <h2>MISSION SCENARIO</h2>
           <span id="outcome-chip" class="outcome-chip nominal">READY</span>
         </div>
-        <div class="segmented" role="group" aria-label="Control Mode">
-          <button class="seg-btn active" data-mode="autopilot">Autopilot</button>
-          <button class="seg-btn" data-mode="rl">RL Policy</button>
-          <button class="seg-btn" data-mode="manual">Manual</button>
-          <button class="seg-btn" data-mode="replay">Replay</button>
+        <div class="field">
+          <label for="scenario-select">Scenario Preset</label>
+          <select id="scenario-select">
+            <option value="earth_pad" selected>Earth Land Pad (Nominal Windy)</option>
+            <option value="droneship">Offshore Drone Ship (ASDS Ocean Swell)</option>
+            <option value="engine_out">Mid-Flight Engine-Out Recovery</option>
+            <option value="reentry_burn">High-Altitude Reentry Burn (Max-Q)</option>
+            <option value="mars">Mars Thin-Atmosphere Landing</option>
+            <option value="moon">Lunar Vacuum Powered Descent</option>
+          </select>
         </div>
+
+        <div class="field">
+          <label for="policy-select">Guidance &amp; Flight Policy</label>
+          <select id="policy-select">
+            <option value="rl">Trained RL Policy (PPO)</option>
+            <option value="gfold">G-FOLD Minimum-Fuel Optimal</option>
+            <option value="mpc">Adaptive MPC (Fault-Tolerant)</option>
+            <option value="autopilot" selected>Physics-Aware Autopilot</option>
+            <option value="manual">Manual Flight (WASDQE + Shift/Ctrl)</option>
+            <option value="replay">Telemetry Replay Mode</option>
+          </select>
+        </div>
+
         <div class="transport-row">
-          <button id="btn-play" class="btn-primary">Launch / Play</button>
+          <button id="btn-play" class="btn-primary">Pause</button>
           <button id="btn-reset" class="btn-secondary">Reset</button>
           <button id="btn-rollout" class="btn-secondary" title="Execute instant full episode rollout">Rollout</button>
         </div>
@@ -71,14 +92,69 @@
 
       <div class="panel-section">
         <div class="section-head">
-          <h2>CAMERA PRESETS</h2>
+          <h2>LIVE FAULT INJECTION</h2>
+          <span id="fault-badge" class="mono-dim">NOMINAL</span>
+        </div>
+        <div class="fault-row">
+          <button id="btn-kill-engine" class="btn-danger" title="Kill an active engine mid-flight to test asymmetric TVC recovery">Kill Engine</button>
+          <button id="btn-gust" class="btn-warn" title="Inject a sudden 18 m/s lateral crosswind gust impulse">Crosswind Gust</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>CAMERA &amp; LIGHTING</h2>
           <span id="cam-label" class="mono-dim">CHASE</span>
         </div>
-        <div class="cam-grid">
-          <button class="cam-btn" data-cam="orbit">Orbit</button>
+        <div class="cam-grid-5">
+          <button class="cam-btn" data-cam="director">Director</button>
           <button class="cam-btn active" data-cam="chase">Chase</button>
-          <button class="cam-btn" data-cam="pad">Pad Ground</button>
-          <button class="cam-btn" data-cam="engine">Engine / Leg</button>
+          <button class="cam-btn" data-cam="orbit">Orbit</button>
+          <button class="cam-btn" data-cam="pad">Pad</button>
+          <button class="cam-btn" data-cam="engine">Engine</button>
+        </div>
+        <div class="tod-row" role="group" aria-label="Time of Day">
+          <button class="tod-btn active" data-tod="day">Day</button>
+          <button class="tod-btn" data-tod="golden">Golden Hour</button>
+          <button class="tod-btn" data-tod="night">Night Lights</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>PROPULSION &amp; VEHICLE</h2>
+        </div>
+        <div class="field">
+          <label>Engine Cluster</label>
+          <div class="segmented-3" role="group" aria-label="Engine Cluster">
+            <button class="seg-btn active" data-cluster="1">1 Engine</button>
+            <button class="seg-btn" data-cluster="3">3 Cluster</button>
+            <button class="seg-btn" data-cluster="9">9 Octaweb</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="material-select">Airframe Material</label>
+          <select id="material-select">
+            <option value="al_li_2195" selected>Al-Li 2195 Alloy (2710 kg/m³)</option>
+            <option value="steel_304l">304L Stainless Steel (8000 kg/m³)</option>
+            <option value="carbon_composite">Carbon-Epoxy Composite (1600 kg/m³)</option>
+          </select>
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-fuel">Initial Propellant</label><output id="val-fuel">68%</output></div>
+          <input id="sl-fuel" type="range" min="15" max="100" step="1" value="68">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-alt">Initial Altitude</label><output id="val-alt">80 m</output></div>
+          <input id="sl-alt" type="range" min="25" max="220" step="5" value="80">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-offset">Lateral Offset X</label><output id="val-offset">10 m</output></div>
+          <input id="sl-offset" type="range" min="-50" max="50" step="1" value="10">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-tilt">Initial Pitch Tilt</label><output id="val-tilt">6°</output></div>
+          <input id="sl-tilt" type="range" min="-25" max="25" step="1" value="6">
         </div>
       </div>
 
@@ -86,14 +162,23 @@
         <div class="section-head">
           <h2>PLANET &amp; ATMOSPHERE</h2>
         </div>
-        <div class="field">
-          <label for="planet-select">Celestial Body</label>
-          <select id="planet-select">
-            <option value="earth" selected>Earth (9.81 m/s² · 1.225 kg/m³)</option>
-            <option value="mars">Mars (3.72 m/s² · 0.020 kg/m³)</option>
-            <option value="moon">Moon (1.62 m/s² · Vacuum)</option>
-            <option value="custom">Custom Gravity</option>
-          </select>
+        <div class="two-col-fields">
+          <div class="field">
+            <label for="planet-select">Body</label>
+            <select id="planet-select">
+              <option value="earth" selected>Earth (9.81)</option>
+              <option value="mars">Mars (3.72)</option>
+              <option value="moon">Moon (1.62)</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="pad-select">Landing Pad</label>
+            <select id="pad-select">
+              <option value="fixed" selected>Fixed Land Pad</option>
+              <option value="droneship">ASDS Drone Ship</option>
+            </select>
+          </div>
         </div>
         <div class="slider-field">
           <div class="slider-top"><label for="sl-gravity">Gravity</label><output id="val-gravity">9.81 m/s²</output></div>
@@ -115,42 +200,14 @@
 
       <div class="panel-section">
         <div class="section-head">
-          <h2>VEHICLE &amp; MATERIALS</h2>
-        </div>
-        <div class="field">
-          <label for="material-select">Airframe Material</label>
-          <select id="material-select">
-            <option value="al_li_2195" selected>Al-Li 2195 Alloy (2700 kg/m³)</option>
-            <option value="steel_304l">304L Stainless Steel (8000 kg/m³)</option>
-            <option value="carbon_composite">Carbon-Epoxy Composite (1580 kg/m³)</option>
-          </select>
-        </div>
-        <div class="slider-field">
-          <div class="slider-top"><label for="sl-fuel">Initial Propellant</label><output id="val-fuel">65%</output></div>
-          <input id="sl-fuel" type="range" min="15" max="100" step="1" value="65">
-        </div>
-        <div class="slider-field">
-          <div class="slider-top"><label for="sl-alt">Initial Altitude</label><output id="val-alt">80 m</output></div>
-          <input id="sl-alt" type="range" min="25" max="150" step="5" value="80">
-        </div>
-        <div class="slider-field">
-          <div class="slider-top"><label for="sl-offset">Lateral Offset X</label><output id="val-offset">10 m</output></div>
-          <input id="sl-offset" type="range" min="-25" max="25" step="1" value="10">
-        </div>
-        <div class="slider-field">
-          <div class="slider-top"><label for="sl-tilt">Initial Pitch Tilt</label><output id="val-tilt">6°</output></div>
-          <input id="sl-tilt" type="range" min="-25" max="25" step="1" value="6">
-        </div>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-head">
           <h2>INSPECTION OVERLAYS</h2>
         </div>
+        <label class="toggle-row"><input id="chk-predicted" type="checkbox" checked><span>Predicted G-FOLD Trajectory</span></label>
+        <label class="toggle-row"><input id="chk-glideslope" type="checkbox"><span>Glide-Slope Approach Cone</span></label>
         <label class="toggle-row"><input id="chk-cutaway" type="checkbox"><span>Propellant Tank X-Ray Cutaway</span></label>
         <label class="toggle-row"><input id="chk-vectors" type="checkbox" checked><span>CoM / CoP &amp; Force Vectors</span></label>
         <label class="toggle-row"><input id="chk-particles" type="checkbox" checked><span>Exhaust, Dust &amp; Wind Particles</span></label>
-        <label class="toggle-row"><input id="chk-trail" type="checkbox" checked><span>Trajectory Speed Ribbon</span></label>
+        <label class="toggle-row"><input id="chk-trail" type="checkbox" checked><span>Flight History Speed Ribbon</span></label>
       </div>
     </aside>
 
@@ -167,6 +224,8 @@
             <div class="hud-meta">
               <span id="hud-phase">POWERED DESCENT</span>
               <span>·</span>
+              <span id="hud-policy-tag">AUTOPILOT</span>
+              <span>·</span>
               <span id="hud-fps">60 FPS</span>
             </div>
           </div>
@@ -178,6 +237,7 @@
           <div class="pfd-pill"><span class="k">V_Z</span><strong id="hud-vz">-8.0 m/s</strong></div>
           <div class="pfd-pill"><span class="k">V_XY</span><strong id="hud-vxy">2.4 m/s</strong></div>
           <div class="pfd-pill"><span class="k">TILT</span><strong id="hud-tilt">6.0°</strong></div>
+          <div class="pfd-pill"><span class="k">G-LOAD</span><strong id="hud-g">1.00 g</strong></div>
         </div>
 
         <!-- Bottom-left HUD: Manual Flight Key Guide (visible in Manual mode) -->
@@ -204,7 +264,7 @@
           </div>
         </div>
 
-        <!-- Toast / Error Banner -->
+        <!-- Toast / Event Banner -->
         <div id="toast" class="toast" hidden></div>
       </div>
 
@@ -227,40 +287,75 @@
       </div>
     </section>
 
-    <!-- Right Column: Live Engineering Telemetry & SVG Sparklines -->
-    <aside class="panel panel-right" aria-label="Telemetry & Engineering Charts">
+    <!-- Right Column: Advanced Engineering Telemetry, Engine Health, Slosh, Structural Loads & Sparklines -->
+    <aside class="panel panel-right" aria-label="Telemetry and Engineering Diagnostics">
       <div class="panel-section">
         <div class="section-head">
-          <h2>VEHICLE TELEMETRY</h2>
+          <h2>STRUCTURAL LOADS &amp; THERMAL</h2>
           <span id="mat-chip" class="mono-dim">AL-LI 2195</span>
         </div>
-        <div class="telem-grid">
-          <div class="telem-cell"><span>TOTAL MASS</span><b id="t-mass">11,420 kg</b></div>
-          <div class="telem-cell"><span>PROPELLANT</span><b id="t-fuel">65.0 %</b></div>
-          <div class="telem-cell"><span>CoM HEIGHT</span><b id="t-com">5.12 m</b></div>
-          <div class="telem-cell"><span>CoP HEIGHT</span><b id="t-cop">7.60 m</b></div>
-          <div class="telem-cell"><span>THRUST</span><b id="t-thrust">112.4 kN</b></div>
+        <div class="load-bars">
+          <div class="load-row">
+            <div class="load-top"><span>STRUCTURAL G-LOAD</span><b id="t-gload">1.00 g</b></div>
+            <div class="bar-track"><div id="bar-gload" class="bar-fill cyan" style="width:18%"></div></div>
+          </div>
+          <div class="load-row">
+            <div class="load-top"><span>STRESS SAFETY (σ / σ_y)</span><b id="t-stress">8.4%</b></div>
+            <div class="bar-track"><div id="bar-stress" class="bar-fill emerald" style="width:8%"></div></div>
+          </div>
+        </div>
+        <div class="telem-grid compact">
           <div class="telem-cell"><span>NOZZLE TEMP</span><b id="t-temp">1,640 K</b></div>
+          <div class="telem-cell"><span>HULL SKIN TEMP</span><b id="t-hull-temp">302 K</b></div>
+          <div class="telem-cell"><span>THRUST</span><b id="t-thrust">112.4 kN</b></div>
           <div class="telem-cell"><span>DYN PRESS q</span><b id="t-q">0.12 kPa</b></div>
-          <div class="telem-cell"><span>PAD DIST XY</span><b id="t-dist">10.0 m</b></div>
         </div>
       </div>
 
       <div class="panel-section">
         <div class="section-head">
-          <h2>PROPELLANT TANKS</h2>
+          <h2>ENGINE CLUSTER &amp; 3D CoM SLOSH</h2>
+          <span id="engine-health-text" class="mono-dim">1 / 1 ACTIVE</span>
+        </div>
+        <div class="diag-split">
+          <div class="cluster-box">
+            <div id="engine-leds" class="engine-leds" aria-label="Engine cluster health indicators"></div>
+            <div class="diag-caption">OCTAWEB HEALTH</div>
+          </div>
+          <div class="slosh-box">
+            <svg id="svg-slosh" class="slosh-svg" viewBox="-40 -40 80 80" role="img" aria-label="Live 3D lateral CoM slosh offset">
+              <circle cx="0" cy="0" r="34" fill="#060d14" stroke="#1f3548" stroke-width="1.2"/>
+              <circle cx="0" cy="0" r="18" fill="none" stroke="#172838" stroke-dasharray="2 2"/>
+              <line x1="-34" y1="0" x2="34" y2="0" stroke="#172838"/>
+              <line x1="0" y1="-34" x2="0" y2="34" stroke="#172838"/>
+              <circle id="slosh-dot" cx="0" cy="0" r="4.5" fill="#3fdcc5"/>
+            </svg>
+            <div id="t-slosh" class="diag-caption">SLOSH 0, 0 mm</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MASS &amp; PROPELLANT TANKS</h2>
           <span id="t-burn" class="mono-dim">0.0 kg/s</span>
+        </div>
+        <div class="telem-grid compact">
+          <div class="telem-cell"><span>TOTAL MASS</span><b id="t-mass">3,420 kg</b></div>
+          <div class="telem-cell"><span>PAD DIST XY</span><b id="t-dist">10.0 m</b></div>
+          <div class="telem-cell"><span>CoM HEIGHT</span><b id="t-com">-0.32 m</b></div>
+          <div class="telem-cell"><span>CoP HEIGHT</span><b id="t-cop">+1.65 m</b></div>
         </div>
         <div class="tank-bars">
           <div class="tank-row">
             <span>LOX</span>
-            <div class="bar-track"><div id="bar-lox" class="bar-fill cyan" style="width:65%"></div></div>
-            <b id="lbl-lox">65%</b>
+            <div class="bar-track"><div id="bar-lox" class="bar-fill cyan" style="width:68%"></div></div>
+            <b id="lbl-lox">68%</b>
           </div>
           <div class="tank-row">
             <span>RP-1</span>
-            <div class="bar-track"><div id="bar-rp1" class="bar-fill amber" style="width:65%"></div></div>
-            <b id="lbl-rp1">65%</b>
+            <div class="bar-track"><div id="bar-rp1" class="bar-fill amber" style="width:68%"></div></div>
+            <b id="lbl-rp1">68%</b>
           </div>
         </div>
       </div>
@@ -272,18 +367,18 @@
 
         <div class="chart-card">
           <div class="chart-head">
-            <span>ALTITUDE (m) &amp; V_Z (m/s)</span>
-            <span class="chart-legend"><i class="lg-cyan"></i>Alt <i class="lg-amber"></i>Vz</span>
+            <span>ALTITUDE (m) &amp; THRUST (kN)</span>
+            <span class="chart-legend"><i class="lg-cyan"></i>Alt <i class="lg-amber"></i>Thr</span>
           </div>
-          <svg id="spark-alt" class="sparkline" viewBox="0 0 280 74" preserveAspectRatio="none"></svg>
+          <svg id="spark-alt" class="sparkline" viewBox="0 0 280 68" preserveAspectRatio="none"></svg>
         </div>
 
         <div class="chart-card">
           <div class="chart-head">
-            <span>THROTTLE (%) &amp; TILT (°)</span>
-            <span class="chart-legend"><i class="lg-amber"></i>Thr <i class="lg-emerald"></i>Tilt</span>
+            <span>G-LOAD (g) &amp; TILT (°)</span>
+            <span class="chart-legend"><i class="lg-amber"></i>G <i class="lg-emerald"></i>Tilt</span>
           </div>
-          <svg id="spark-ctrl" class="sparkline" viewBox="0 0 280 74" preserveAspectRatio="none"></svg>
+          <svg id="spark-ctrl" class="sparkline" viewBox="0 0 280 68" preserveAspectRatio="none"></svg>
         </div>
 
         <div class="chart-card">
@@ -291,7 +386,7 @@
             <span>MASS (t) &amp; CoM SHIFT (m)</span>
             <span class="chart-legend"><i class="lg-violet"></i>Mass <i class="lg-cyan"></i>CoM</span>
           </div>
-          <svg id="spark-mass" class="sparkline" viewBox="0 0 280 74" preserveAspectRatio="none"></svg>
+          <svg id="spark-mass" class="sparkline" viewBox="0 0 280 68" preserveAspectRatio="none"></svg>
         </div>
       </div>
     </aside>

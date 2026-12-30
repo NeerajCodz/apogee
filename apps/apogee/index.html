@@ -72,11 +72,11 @@
       <div class="panel-section">
         <div class="section-head">
           <h2>CAMERA PRESETS</h2>
-          <span id="cam-label" class="mono-dim">ORBIT</span>
+          <span id="cam-label" class="mono-dim">CHASE</span>
         </div>
         <div class="cam-grid">
-          <button class="cam-btn active" data-cam="orbit">Orbit</button>
-          <button class="cam-btn" data-cam="chase">Chase</button>
+          <button class="cam-btn" data-cam="orbit">Orbit</button>
+          <button class="cam-btn active" data-cam="chase">Chase</button>
           <button class="cam-btn" data-cam="pad">Pad Ground</button>
           <button class="cam-btn" data-cam="engine">Engine / Leg</button>
         </div>
@@ -180,8 +180,8 @@
           <div class="pfd-pill"><span class="k">TILT</span><strong id="hud-tilt">6.0°</strong></div>
         </div>
 
-        <!-- Bottom-left HUD: Manual Flight Key Guide (highlighted in Manual mode) -->
-        <div id="manual-hud" class="hud-manual">
+        <!-- Bottom-left HUD: Manual Flight Key Guide (visible in Manual mode) -->
+        <div id="manual-hud" class="hud-manual" hidden>
           <div class="hud-eyebrow">MANUAL FLIGHT CONTROLS</div>
           <div class="key-grid">
             <span><kbd>W</kbd>/<kbd>S</kbd> Pitch</span>

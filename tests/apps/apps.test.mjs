@@ -18,7 +18,7 @@ async function exists(p) {
 }
 
 for (const app of apps) {
-  test(`apps/${app}: build.js succeeds and bundles required runtime assets`, async () => {
+  test(`apps/${app}: build.js bundles Three.js, @apogee/ui, and resolves all imports`, async () => {
     const appDir = join(repoRoot, 'apps', app);
     execFileSync(process.execPath, [join(appDir, 'build.js')], { cwd: repoRoot, stdio: 'pipe' });
 
@@ -48,6 +48,24 @@ for (const app of apps) {
       const uiFiles = (await readdir(uiSrc)).filter((f) => f.endsWith('.js'));
       for (const f of uiFiles) {
         assert.equal(await exists(join(distDir, 'ui', f)), true, `Missing @apogee/ui file ${f} in ${app}/dist/ui`);
+      }
+      assert.equal(await exists(join(distDir, 'ui', 'tokens.css')), true, `Missing tokens.css in ${app}/dist/ui`);
+
+      // Verify every named symbol imported from '@apogee/ui' is actually exported by packages/ui/src/index.js
+      const mainSrc = await readFile(join(distDir, 'main.js'), 'utf8');
+      const uiIndexSrc = await readFile(join(distDir, 'ui', 'index.js'), 'utf8');
+      const importMatch = mainSrc.match(/import\s*\{([^}]+)\}\s*from\s*['"]@apogee\/ui['"]/);
+      assert.ok(importMatch, `apps/${app}/main.js should import directly from @apogee/ui`);
+      const symbols = importMatch[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const sym of symbols) {
+        assert.match(
+          uiIndexSrc,
+          new RegExp(`\\b${sym}\\b`),
+          `Symbol "${sym}" imported in apps/${app}/main.js is not exported by @apogee/ui`,
+        );
       }
     }
   });

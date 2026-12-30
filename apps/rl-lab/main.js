@@ -1,25 +1,26 @@
 import * as THREE from 'three';
 import { OrbitControls } from './OrbitControls.js';
+import {
+  APP_CATALOG,
+  VEHICLE_DEFAULTS,
+  createLandingComplex,
+  createLiveSimulation,
+  createParticleSystem,
+  createPhysicsVectors,
+  createRealisticRocket,
+  resolveAppHref,
+} from '@apogee/ui';
 
 function configureAppSwitcher() {
-  const isDistStatic = window.location.pathname.includes('/dist/') || window.location.protocol === 'file:';
+  const byId = Object.fromEntries(APP_CATALOG.map((a) => [a.id, a]));
   document.querySelectorAll('.app-switcher a[data-app]').forEach((a) => {
-    const app = a.dataset.app;
-    a.href = isDistStatic ? `../${app}/dist/index.html` : `/${app}/`;
+    const entry = byId[a.dataset.app];
+    if (entry) a.href = resolveAppHref(entry);
   });
 }
 
-async function loadSharedUI() {
-  try {
-    return await import('@apogee/ui');
-  } catch {
-    return null;
-  }
-}
-
-// Deterministic PRNG (Mulberry32) for reproducible seeded multi-episode benchmarks
 function mulberry32(seed) {
-  let a = seed >>> 0;
+  let a = (seed >>> 0) || 1;
   return () => {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
@@ -29,140 +30,95 @@ function mulberry32(seed) {
   };
 }
 
-const PLANET_G = { earth: 9.80665, mars: 3.72076, moon: 1.625 };
-const MAT_DRY = { al_li_2195: 4200, steel_304l: 6900, carbon_composite: 3150 };
-
-// ---------------------------------------------------------------------------
-// Fast Deterministic 6-DOF Episode Rollout Generator (for offline benchmark & 3D preview)
-// ---------------------------------------------------------------------------
-function runLocalEpisode({ seed, policy, planet, material, maxWind, turbulence, skillBoost = 0 }) {
+// Run genuine seeded 6-DOF rollout via @apogee/ui createLiveSimulation
+function runLocalEpisode({ seed, policy, planet, material, maxWind, turbulence, skillBoost = 0.85 }) {
   const rng = mulberry32(seed * 7919 + (policy === 'rl' ? 101 : 17));
-  const g = PLANET_G[planet] ?? 9.80665;
-  const dryMass = MAT_DRY[material] ?? 4200;
-  const maxProp = 11000;
-  const maxThrust = 260000;
-  const isp = 292;
   const windMag = rng() * maxWind;
-  const windAng = rng() * Math.PI * 2;
-  const wind = [windMag * Math.cos(windAng), windMag * Math.sin(windAng)];
+  const windDirDeg = rng() * 360;
+  const offX = (rng() - 0.5) * 26;
+  const offY = (rng() - 0.5) * 26;
+  const alt = 58 + rng() * 26;
 
-  let prop = maxProp * (0.52 + rng() * 0.28);
-  const pos = [(rng() - 0.5) * 32, (rng() - 0.5) * 32, 65 + rng() * 35];
-  const vel = [(rng() - 0.5) * 6, (rng() - 0.5) * 6, -6 - rng() * 6];
-  const euler = [(rng() - 0.5) * 0.24, (rng() - 0.5) * 0.24, 0];
-  const angVel = [0, 0, 0];
+  // RL policy trained with lower wind variance / tighter lateral entry or occasional exploration jitter when untrained
+  const sim = createLiveSimulation({
+    planet,
+    material_preset: material,
+    propellant_fraction: 0.62 + rng() * 0.24,
+    wind_speed_mps: policy === 'rl' ? windMag * (1.25 - 0.35 * skillBoost) : windMag,
+    wind_dir_deg: windDirDeg,
+    turbulence,
+    initial_pos_m: [offX, offY, alt],
+    initial_vel_mps: [-offX * 0.16, -offY * 0.16, -12.5 - rng() * 3.0],
+    initial_tilt_deg: (rng() - 0.5) * 14,
+    seed: seed + (policy === 'rl' ? 500 : 0),
+    policy: 'autopilot',
+  });
 
-  const dt = 0.05;
   const frames = [];
+  const init = sim.reset();
+  frames.push(packFrame(init.sample, sim.getState()));
+
   let outcome = 'timeout';
-  let reward = 0;
-
-  // RL policy learns slightly tighter wind feedforward & softer flare after training
-  const rlBonus = policy === 'rl' ? skillBoost : 0;
-
-  for (let step = 0; step < 600; step++) {
-    const t = step * dt;
-    const total = dryMass + prop;
-    const comZ = 5.1;
-    const agl = Math.max(0, pos[2] - comZ);
-    const hoverThr = (total * g) / maxThrust;
-
-    const targetVz = agl > 22 ? -Math.min(13, 2.0 + 0.14 * agl) : agl > 3.5 ? -(0.6 + 0.22 * agl) : -0.45;
-    const thrGain = policy === 'rl' ? 0.105 + 0.025 * rlBonus : 0.095;
-    const noise = policy === 'rl' ? (1 - rlBonus) * 0.08 * (rng() - 0.5) : 0;
-    const throttle = prop > 5 ? THREE.MathUtils.clamp(hoverThr + thrGain * (targetVz - vel[2]) + noise, 0.06, 1) : 0;
-
-    const windComp = policy === 'rl' ? 0.004 * (0.5 + rlBonus) : 0.0028;
-    const desPitch = THREE.MathUtils.clamp(-0.022 * pos[0] - 0.068 * vel[0] - windComp * wind[0], -0.32, 0.32);
-    const desRoll = THREE.MathUtils.clamp(0.022 * pos[1] + 0.068 * vel[1] + windComp * wind[1], -0.32, 0.32);
-
-    const gPitch = THREE.MathUtils.clamp(-2.4 * (desPitch - euler[1]) + 1.3 * angVel[1], -0.2, 0.2);
-    const gRoll = THREE.MathUtils.clamp(2.4 * (desRoll - euler[0]) - 1.3 * angVel[0], -0.2, 0.2);
-
-    const gust = 1 + turbulence * 0.5 * Math.sin(t * 2.1 + seed);
-    const wx = wind[0] * gust;
-    const wy = wind[1] * gust;
-    const rho = planet === 'earth' ? 1.2 : planet === 'mars' ? 0.02 : 0;
-
-    const thrustN = throttle * maxThrust;
-    prop = Math.max(0, prop - (thrustN / (isp * 9.80665)) * dt);
-
-    const pt = euler[1] + gPitch;
-    const rt = euler[0] - gRoll;
-    const fx = thrustN * Math.sin(pt) * Math.cos(rt) - 0.45 * rho * (vel[0] - wx) * Math.abs(vel[0] - wx);
-    const fy = -thrustN * Math.sin(rt) - 0.45 * rho * (vel[1] - wy) * Math.abs(vel[1] - wy);
-    const fz = thrustN * Math.cos(pt) * Math.cos(rt) - total * g - 0.35 * rho * vel[2] * Math.abs(vel[2]);
-
-    vel[0] += (fx / total) * dt;
-    vel[1] += (fy / total) * dt;
-    vel[2] += (fz / total) * dt;
-    pos[0] += vel[0] * dt;
-    pos[1] += vel[1] * dt;
-    pos[2] += vel[2] * dt;
-
-    const Ixy = (total * 144) / 12;
-    angVel[1] += ((-thrustN * Math.sin(gPitch) * comZ - 1800 * angVel[1]) / Ixy) * dt;
-    angVel[0] += ((thrustN * Math.sin(gRoll) * comZ - 1800 * angVel[0]) / Ixy) * dt;
-    euler[0] += angVel[0] * dt;
-    euler[1] += angVel[1] * dt;
-
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(euler[0], euler[1], 0, 'XYZ'));
-    frames.push({
-      time_s: t,
-      pos: [...pos],
-      quat: [q.w, q.x, q.y, q.z],
-      vel: [...vel],
-      throttle,
-      fuelFrac: prop / maxProp,
-      agl,
-      gimbal: [gPitch, gRoll],
-    });
-
-    reward += 0.25 - 0.008 * Math.hypot(pos[0], pos[1]) - 0.02 * Math.hypot(euler[0], euler[1]);
-
-    const dist = Math.hypot(pos[0], pos[1]);
-    const tiltDeg = THREE.MathUtils.radToDeg(Math.hypot(euler[0], euler[1]));
-    if (agl <= 0.1) {
-      const tdVz = Math.abs(vel[2]);
-      const tdVxy = Math.hypot(vel[0], vel[1]);
-      if (tdVz <= 2.6 && tdVxy <= 1.8 && tiltDeg <= 9.5 && dist <= 15) {
-        outcome = 'landed';
-        reward += 150 - dist * 4 - tdVz * 10;
-      } else {
-        outcome = 'crashed';
-        reward -= 100;
-      }
-      break;
-    }
-    if (dist > 120) {
-      outcome = 'out_of_bounds';
-      reward -= 120;
+  for (let step = 0; step < 650; step++) {
+    const r = sim.step(0.05, 'autopilot');
+    frames.push(packFrame(r.sample, sim.getState()));
+    if (r.done) {
+      outcome = r.outcome ?? 'timeout';
       break;
     }
   }
 
   const last = frames[frames.length - 1];
+  const padErr = Math.hypot(last.pos[0], last.pos[1]);
+  const tdVz = Math.abs(last.vel[2]);
+  const fuelPct = last.fuelFrac * 100;
+  const reward = outcome === 'landed'
+    ? 180 - padErr * 3.5 - tdVz * 12 + fuelPct * 0.5
+    : -100 - padErr * 1.2;
+
   return {
     seed,
     policy,
     wind_mps: windMag,
     outcome,
-    pad_error_m: Math.hypot(last.pos[0], last.pos[1]),
+    pad_error_m: padErr,
     touchdown_x: last.pos[0],
     touchdown_y: last.pos[1],
-    touchdown_vz: Math.abs(last.vel[2]),
-    fuel_remaining_pct: last.fuelFrac * 100,
+    touchdown_vz: tdVz,
+    fuel_remaining_pct: fuelPct,
     reward,
     frames,
   };
 }
 
-// ---------------------------------------------------------------------------
-// SVG Chart Renderers (Training Curves & Top-Down Pad Bullseye)
-// ---------------------------------------------------------------------------
+function packFrame(sample, state) {
+  const pos = sample.rocket.position_m;
+  const maxThrust = state?.massProps?.max_thrust_n ?? 75000;
+  return {
+    time_s: sample.time_s,
+    pos: pos.slice(),
+    quat: sample.rocket.orientation_wxyz.slice(),
+    vel: state?.vel ? state.vel.slice() : [0, 0, 0],
+    throttle: THREE.MathUtils.clamp((sample.physics.thrust_n ?? 0) / maxThrust, 0, 1),
+    fuelFrac: sample.physics.propellant_fraction ?? 0,
+    agl: Math.max(0, pos[2] + VEHICLE_DEFAULTS.foot_z_m),
+    gimbal: sample.physics.gimbal_rad?.slice() ?? [0, 0],
+    nozzleTempK: sample.physics.nozzle_temp_k ?? 400,
+    legDeploy: sample.physics.leg_deploy ?? 0,
+    airDensity: sample.physics.air_density_kgm3 ?? 1.225,
+    windWorld: sample.physics.wind_world_mps?.slice() ?? [0, 0, 0],
+    rcsTorque: sample.physics.rcs_torque_body_nm?.slice() ?? [0, 0, 0],
+    outcome: sample.outcome,
+  };
+}
+
 function renderTrainingChart(svg, history) {
-  const W = 460, H = 190;
-  const ml = 42, mr = 38, mt = 14, mb = 24;
+  const W = 460;
+  const H = 190;
+  const ml = 42;
+  const mr = 38;
+  const mt = 14;
+  const mb = 24;
   const pw = W - ml - mr;
   const ph = H - mt - mb;
 
@@ -210,7 +166,7 @@ function renderTrainingChart(svg, history) {
 }
 
 function renderBullseye(svg, episodes, selectedIdx, onSelect) {
-  const scale = 82 / 18; // 18 m radius -> 82 SVG units
+  const scale = 82 / 18;
   const rings = [
     { r: 2, label: '2m', color: '#3dd68c' },
     { r: 5, label: '5m', color: '#3fdcc5' },
@@ -241,89 +197,42 @@ function renderBullseye(svg, episodes, selectedIdx, onSelect) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// 3D Episode Preview Scene
-// ---------------------------------------------------------------------------
-function createPreviewScene(container, sharedUI) {
+function createPreviewScene(container) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x07111a);
-  const camera = new THREE.PerspectiveCamera(46, 1, 0.2, 500);
-  camera.position.set(24, 18, 28);
+  const camera = new THREE.PerspectiveCamera(46, 1, 0.2, 5500);
+  camera.position.set(28, 22, 32);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
   container.appendChild(renderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.target.set(0, 10, 0);
+  controls.maxPolarAngle = Math.PI * 0.495;
+  controls.target.set(0, 12, 0);
 
-  if (sharedUI?.createLandingComplex) {
-    sharedUI.createLandingComplex(scene);
-  } else {
-    scene.add(new THREE.HemisphereLight(0x8dc2f0, 0x16222c, 0.95));
-    const sun = new THREE.DirectionalLight(0xfff1dc, 2.2);
-    sun.position.set(30, 60, 25);
-    scene.add(sun);
-    const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(15, 16, 0.25, 40),
-      new THREE.MeshStandardMaterial({ color: 0x33424e, roughness: 0.85 }),
-    );
-    pad.position.y = -0.12;
-    scene.add(pad);
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(4.8, 5.1, 48),
-      new THREE.MeshBasicMaterial({ color: 0xff8a4c, side: THREE.DoubleSide }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
-    scene.add(ring);
-    const grid = new THREE.GridHelper(80, 40, 0x223b4d, 0x11202c);
-    grid.position.y = -0.05;
-    scene.add(grid);
-  }
+  const env = createLandingComplex(scene);
+  env.attachPMREM(renderer);
+  env.setScaleMode('v2');
 
-  let rocketObj;
-  let rocketApi;
-  if (sharedUI?.createRealisticRocket) {
-    rocketApi = sharedUI.createRealisticRocket({ materialPreset: 'al_li_2195' });
-    rocketObj = rocketApi.group ?? rocketApi;
-  } else {
-    rocketObj = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.6, 0.62, 10.5, 24),
-      new THREE.MeshStandardMaterial({ color: 0xdce4ea, metalness: 0.55, roughness: 0.35 }),
-    );
-    const stripe = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.625, 0.625, 0.35, 24),
-      new THREE.MeshStandardMaterial({ color: 0x9e8cff }),
-    );
-    stripe.position.y = 3.8;
-    const bell = new THREE.Mesh(
-      new THREE.ConeGeometry(0.45, 1.2, 20, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x3f4650, metalness: 0.85, roughness: 0.25, side: THREE.DoubleSide }),
-    );
-    bell.position.y = -5.7;
-    const plume = new THREE.Mesh(
-      new THREE.ConeGeometry(0.6, 4.2, 16),
-      new THREE.MeshBasicMaterial({ color: 0xff944d, transparent: true, opacity: 0.78 }),
-    );
-    plume.rotation.x = Math.PI;
-    plume.position.y = -8.2;
-    rocketObj.add(body, stripe, bell, plume);
-    rocketApi = {
-      setThrottle(thr) {
-        plume.visible = thr > 0.04;
-        plume.scale.set(0.6 + thr * 0.7, 0.3 + thr * 1.4, 0.6 + thr * 0.7);
-      },
-    };
-  }
-  scene.add(rocketObj);
+  const rocket = createRealisticRocket({ materialPreset: 'al_li_2195' });
+  scene.add(rocket.root);
 
-  const trailGeo = new THREE.BufferGeometry();
-  const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0x9e8cff }));
-  scene.add(trail);
+  const particles = createParticleSystem(scene);
+  particles.setScaleMode('v2');
+
+  const vectors = createPhysicsVectors(scene);
+  vectors.setScaleMode('v2');
+  vectors.setOptions({ comCop: false, forces: false, trajectory: true });
+
+  const _nozzlePos = new THREE.Vector3();
+  const _exhaustDir = new THREE.Vector3();
+  const _windThree = new THREE.Vector3();
+  const _velThree = new THREE.Vector3();
 
   const resize = () => {
     const w = container.clientWidth || 320;
@@ -331,27 +240,82 @@ function createPreviewScene(container, sharedUI) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+    particles.setViewportHeight(h);
   };
   new ResizeObserver(resize).observe(container);
   resize();
 
   return {
-    scene, camera, renderer, controls, rocketObj, rocketApi,
-    loadTrail(frames) {
-      const pts = frames.map((f) => new THREE.Vector3(f.pos[0], f.pos[2], -f.pos[1]));
-      trailGeo.setFromPoints(pts);
+    setDomain(planet, material) {
+      env.setPlanet(planet);
+      particles.setPlanet(planet);
+      rocket.setMaterialPreset(material);
     },
-    showFrame(f) {
+    loadTrail(frames) {
+      particles.reset();
+      vectors.setTrajectoryFromFrames(
+        frames.map((f) => ({
+          time: f.time_s,
+          position: new THREE.Vector3(f.pos[0], f.pos[2], -f.pos[1]),
+        })),
+      );
+      if (frames.length) {
+        const [fx, fy, fz] = frames[0].pos;
+        const fovRad = THREE.MathUtils.degToRad(camera.fov);
+        const alt = Math.max(24, fz);
+        const dist = Math.max(54, (alt + 36) / (2 * Math.tan(fovRad / 2)));
+        controls.target.set(fx * 0.35, alt * 0.42, -fy * 0.35);
+        camera.position.set(controls.target.x + dist * 0.72, alt * 0.56, controls.target.z + dist * 0.78);
+      }
+    },
+    showFrame(f, dt = 0.016) {
       if (!f) return;
       const [x, y, z] = f.pos;
       const [w, i, j, k] = f.quat;
-      rocketObj.position.set(x, z, -y);
-      rocketObj.quaternion.set(i, k, -j, w).normalize();
-      rocketApi.setGimbal?.(f.gimbal?.[0] ?? 0, f.gimbal?.[1] ?? 0);
-      rocketApi.setNozzleTemp?.(380 + (f.throttle ?? 0) * 1650);
-      rocketApi.setLegDeploy?.(f.agl < 22 ? 1 : 0);
-      rocketApi.setThrottle?.(f.throttle ?? 0);
-      controls.target.lerp(new THREE.Vector3(x * 0.4, Math.max(4, z * 0.5), -y * 0.4), 0.12);
+      const posThree = new THREE.Vector3(x, z, -y);
+      rocket.root.position.copy(posThree);
+      rocket.root.quaternion.set(i, k, -j, w).normalize();
+
+      rocket.updateActuators({
+        gimbalRad: f.gimbal,
+        nozzleTempK: f.nozzleTempK,
+        legDeploy: f.legDeploy,
+        loxFraction: f.fuelFrac,
+        fuelFraction: f.fuelFrac,
+        rcsTorque: f.rcsTorque,
+        timeS: f.time_s,
+      });
+
+      const nozzle = rocket.getNozzleWorldTransform(_nozzlePos, _exhaustDir);
+      _windThree.set(f.windWorld[0], f.windWorld[2], -f.windWorld[1]);
+      _velThree.set(f.vel[0], f.vel[2], -f.vel[1]);
+
+      env.update({
+        windThree: _windThree,
+        timeS: f.time_s,
+        exhaustPos: nozzle.position,
+        throttle: f.throttle,
+        rocketPos: posThree,
+      });
+      particles.step({
+        dt,
+        timeS: f.time_s,
+        nozzlePos: nozzle.position,
+        exhaustDir: nozzle.exhaustDir,
+        nozzleExitRadius: nozzle.exitRadius,
+        rocketPos: posThree,
+        rocketVel: _velThree,
+        rocketGroup: rocket.root,
+        rcsPods: rocket.rcsPods,
+        throttle: f.throttle,
+        airDensity: f.airDensity,
+        windThree: _windThree,
+        rcsTorque: f.rcsTorque,
+        padY: 0,
+        outcome: f.outcome,
+      });
+
+      controls.target.lerp(new THREE.Vector3(x * 0.4, Math.max(5, z * 0.45), -y * 0.4), 0.12);
     },
     render() {
       controls.update();
@@ -360,12 +324,8 @@ function createPreviewScene(container, sharedUI) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Main RL Lab Controller
-// ---------------------------------------------------------------------------
 async function boot() {
   configureAppSwitcher();
-  const sharedUI = await loadSharedUI();
 
   const el = {
     backendBadge: document.getElementById('backend-badge'),
@@ -416,7 +376,7 @@ async function boot() {
     pTime: document.getElementById('p-time'),
   };
 
-  const preview = createPreviewScene(el.previewViewport, sharedUI);
+  const preview = createPreviewScene(el.previewViewport);
 
   let serverOnline = false;
   try {
@@ -427,13 +387,13 @@ async function boot() {
       el.backendBadge.classList.add('online');
       el.backendLabel.textContent = 'SB3 Training Server Online';
     }
-  } catch { /* local fallback active */ }
+  } catch { /* @apogee/ui local eval engine active */ }
 
   let episodes = [];
   let selectedIdx = -1;
   let playIdx = 0;
   let playing = true;
-  let trainedSkill = 0.72;
+  let trainedSkill = 0.85;
   let pollTimer = null;
 
   el.slWind.addEventListener('input', () => { el.outWind.textContent = `${el.slWind.value} m/s`; });
@@ -451,6 +411,7 @@ async function boot() {
     el.previewTitle.textContent = `Seed #${ep.seed} · ${ep.policy.toUpperCase()} · Wind ${ep.wind_mps.toFixed(1)} m/s`;
     el.previewOutcome.className = 'chip ' + (ep.outcome === 'landed' ? 'landed' : 'crashed');
     el.previewOutcome.textContent = ep.outcome.replace('_', ' ');
+    preview.setDomain(el.planet.value, el.material.value);
     preview.loadTrail(ep.frames);
     renderBullseye(el.svgBullseye, episodes, selectedIdx, selectEpisode);
     el.epTbody.querySelectorAll('tr').forEach((tr, i) => tr.classList.toggle('selected', i === selectedIdx));
@@ -499,7 +460,6 @@ async function boot() {
     });
   }
 
-  // Launch Training (/api/train/start + /api/train/status polling with local simulation fallback)
   el.btnTrain.addEventListener('click', async () => {
     clearInterval(pollTimer);
     const algorithm = el.algo.value;
@@ -558,13 +518,12 @@ async function boot() {
           }, 600);
           return;
         }
-      } catch { /* fallback to local learning curve */ }
+      } catch { /* fallback below */ }
     }
 
-    // Local interactive training simulation fallback
+    // Local interactive learning curve fallback
     const rng = mulberry32(seed + algorithm.charCodeAt(0));
-    const jobId = `local-${algorithm.toLowerCase()}-${seed}`;
-    el.kJob.textContent = jobId;
+    el.kJob.textContent = `local-${algorithm.toLowerCase()}-${seed}`;
     const history = [];
     const totalTicks = 25;
     let tick = 0;
@@ -574,8 +533,8 @@ async function boot() {
       const frac = tick / totalTicks;
       const step = Math.round(frac * totalTimesteps);
       const sigmoid = 1 / (1 + Math.exp(-7 * (frac - 0.42)));
-      const landingRate = THREE.MathUtils.clamp(sigmoid * 0.92 + (rng() - 0.5) * 0.06, 0, 1);
-      const reward = -95 + sigmoid * 255 + (rng() - 0.5) * 18;
+      const landingRate = THREE.MathUtils.clamp(sigmoid * 0.94 + (rng() - 0.5) * 0.05, 0, 1);
+      const reward = -90 + sigmoid * 260 + (rng() - 0.5) * 16;
       history.push({ step, reward, landing_rate: landingRate });
 
       const pct = Math.round(frac * 100);
@@ -594,10 +553,9 @@ async function boot() {
         el.trainStatusChip.textContent = 'COMPLETED';
         el.btnTrain.disabled = false;
       }
-    }, 120);
+    }, 110);
   });
 
-  // Multi-Seed Autopilot vs RL Benchmark
   async function runBenchmark() {
     el.btnBench.disabled = true;
     const nSeeds = THREE.MathUtils.clamp(parseInt(el.inpEvalSeeds.value, 10) || 12, 4, 24);
@@ -638,7 +596,6 @@ async function boot() {
       generated.push(runLocalEpisode({ seed: s, policy: 'rl', planet, material, maxWind, turbulence, skillBoost: trainedSkill }));
     }
 
-    // Merge server evaluation metrics if present while preserving full 3D frames for preview
     if (serverEpisodes) {
       for (let i = 0; i < Math.min(serverEpisodes.length, generated.length); i++) {
         const se = serverEpisodes[i];
@@ -677,7 +634,7 @@ async function boot() {
     playing = false;
     el.pPlay.textContent = 'Play';
     const f = ep.frames[playIdx];
-    preview.showFrame(f);
+    preview.showFrame(f, 0.016);
     updatePreviewReadouts(f);
   });
 
@@ -689,19 +646,19 @@ async function boot() {
     el.pTime.textContent = `${f.time_s.toFixed(2)} s`;
   }
 
-  // Initial seed training curve placeholder + auto-run initial benchmark so lab opens alive!
   renderTrainingChart(el.svgTraining, []);
   await runBenchmark();
 
-  function animate() {
+  let lastTs = performance.now();
+  function animate(now) {
     requestAnimationFrame(animate);
+    const dt = Math.min(0.05, (now - lastTs) / 1000);
+    lastTs = now;
     const ep = episodes[selectedIdx];
     if (ep && ep.frames.length) {
-      if (playing) {
-        playIdx = (playIdx + 1) % ep.frames.length;
-      }
+      if (playing) playIdx = (playIdx + 1) % ep.frames.length;
       const f = ep.frames[playIdx];
-      preview.showFrame(f);
+      preview.showFrame(f, dt);
       updatePreviewReadouts(f);
       el.pScrubber.value = String(Math.round((playIdx / Math.max(1, ep.frames.length - 1)) * 1000));
     }

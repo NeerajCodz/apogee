@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · 3D RL Rocket Landing Simulator Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#ff8650" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">FLIGHT SIMULATOR STUDIO</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill active" data-app="apogee" href="/apogee/">APOGEE Simulator</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel Lab</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Training Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <span id="backend-badge" class="status-pill offline" title="Simulation backend status">
+        <span class="dot"></span>
+        <span id="backend-label">Standalone 6-DOF</span>
+      </span>
+      <button id="btn-export" class="btn-ghost" title="Export current flight as Telemetry v2 JSON">Export JSON</button>
+      <button id="btn-import" class="btn-ghost" title="Import Telemetry v1 or v2 JSON">Import JSON</button>
+      <input id="file-input" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+
+  <main class="studio-grid">
+    <!-- Left Column: Vehicle, Environment & Guidance Configuration -->
+    <aside class="panel panel-left" aria-label="Flight Configuration">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>FLIGHT MODE</h2>
+          <span id="outcome-chip" class="outcome-chip nominal">READY</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Control Mode">
+          <button class="seg-btn active" data-mode="autopilot">Autopilot</button>
+          <button class="seg-btn" data-mode="rl">RL Policy</button>
+          <button class="seg-btn" data-mode="manual">Manual</button>
+          <button class="seg-btn" data-mode="replay">Replay</button>
+        </div>
+        <div class="transport-row">
+          <button id="btn-play" class="btn-primary">Launch / Play</button>
+          <button id="btn-reset" class="btn-secondary">Reset</button>
+          <button id="btn-rollout" class="btn-secondary" title="Execute instant full episode rollout">Rollout</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>CAMERA PRESETS</h2>
+          <span id="cam-label" class="mono-dim">ORBIT</span>
+        </div>
+        <div class="cam-grid">
+          <button class="cam-btn active" data-cam="orbit">Orbit</button>
+          <button class="cam-btn" data-cam="chase">Chase</button>
+          <button class="cam-btn" data-cam="pad">Pad Ground</button>
+          <button class="cam-btn" data-cam="engine">Engine / Leg</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>PLANET &amp; ATMOSPHERE</h2>
+        </div>
+        <div class="field">
+          <label for="planet-select">Celestial Body</label>
+          <select id="planet-select">
+            <option value="earth" selected>Earth (9.81 m/s² · 1.225 kg/m³)</option>
+            <option value="mars">Mars (3.72 m/s² · 0.020 kg/m³)</option>
+            <option value="moon">Moon (1.62 m/s² · Vacuum)</option>
+            <option value="custom">Custom Gravity</option>
+          </select>
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-gravity">Gravity</label><output id="val-gravity">9.81 m/s²</output></div>
+          <input id="sl-gravity" type="range" min="0.5" max="20" step="0.05" value="9.81">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-wind">Wind Speed</label><output id="val-wind">6.0 m/s</output></div>
+          <input id="sl-wind" type="range" min="0" max="35" step="0.5" value="6">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-wind-dir">Wind Azimuth</label><output id="val-wind-dir">045°</output></div>
+          <input id="sl-wind-dir" type="range" min="0" max="355" step="5" value="45">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-turb">Turbulence</label><output id="val-turb">20%</output></div>
+          <input id="sl-turb" type="range" min="0" max="100" step="5" value="20">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>VEHICLE &amp; MATERIALS</h2>
+        </div>
+        <div class="field">
+          <label for="material-select">Airframe Material</label>
+          <select id="material-select">
+            <option value="al_li_2195" selected>Al-Li 2195 Alloy (2700 kg/m³)</option>
+            <option value="steel_304l">304L Stainless Steel (8000 kg/m³)</option>
+            <option value="carbon_composite">Carbon-Epoxy Composite (1580 kg/m³)</option>
+          </select>
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-fuel">Initial Propellant</label><output id="val-fuel">65%</output></div>
+          <input id="sl-fuel" type="range" min="15" max="100" step="1" value="65">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-alt">Initial Altitude</label><output id="val-alt">80 m</output></div>
+          <input id="sl-alt" type="range" min="25" max="150" step="5" value="80">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-offset">Lateral Offset X</label><output id="val-offset">10 m</output></div>
+          <input id="sl-offset" type="range" min="-25" max="25" step="1" value="10">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-tilt">Initial Pitch Tilt</label><output id="val-tilt">6°</output></div>
+          <input id="sl-tilt" type="range" min="-25" max="25" step="1" value="6">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>INSPECTION OVERLAYS</h2>
+        </div>
+        <label class="toggle-row"><input id="chk-cutaway" type="checkbox"><span>Propellant Tank X-Ray Cutaway</span></label>
+        <label class="toggle-row"><input id="chk-vectors" type="checkbox" checked><span>CoM / CoP &amp; Force Vectors</span></label>
+        <label class="toggle-row"><input id="chk-particles" type="checkbox" checked><span>Exhaust, Dust &amp; Wind Particles</span></label>
+        <label class="toggle-row"><input id="chk-trail" type="checkbox" checked><span>Trajectory Speed Ribbon</span></label>
+      </div>
+    </aside>
+
+    <!-- Center Column: 60 FPS WebGL2 3D Viewport + Manual Flight & Timeline Dock -->
+    <section class="viewport-col" aria-label="3D Simulation Viewport">
+      <div class="viewport-stage">
+        <div id="viewport" role="img" aria-label="Interactive 3D Rocket Landing Simulation"></div>
+
+        <!-- Top-left HUD: Mission Clock & Flight Phase -->
+        <div class="hud-top-left">
+          <div class="hud-card">
+            <div class="hud-eyebrow">MISSION ELAPSED TIME</div>
+            <div id="hud-time" class="hud-big">T+ 00.00 s</div>
+            <div class="hud-meta">
+              <span id="hud-phase">POWERED DESCENT</span>
+              <span>·</span>
+              <span id="hud-fps">60 FPS</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top-right HUD: Primary Flight Display Strip -->
+        <div class="hud-top-right">
+          <div class="pfd-pill"><span class="k">ALT AGL</span><strong id="hud-alt">80.0 m</strong></div>
+          <div class="pfd-pill"><span class="k">V_Z</span><strong id="hud-vz">-8.0 m/s</strong></div>
+          <div class="pfd-pill"><span class="k">V_XY</span><strong id="hud-vxy">2.4 m/s</strong></div>
+          <div class="pfd-pill"><span class="k">TILT</span><strong id="hud-tilt">6.0°</strong></div>
+        </div>
+
+        <!-- Bottom-left HUD: Manual Flight Key Guide (highlighted in Manual mode) -->
+        <div id="manual-hud" class="hud-manual">
+          <div class="hud-eyebrow">MANUAL FLIGHT CONTROLS</div>
+          <div class="key-grid">
+            <span><kbd>W</kbd>/<kbd>S</kbd> Pitch</span>
+            <span><kbd>A</kbd>/<kbd>D</kbd> Yaw</span>
+            <span><kbd>Q</kbd>/<kbd>E</kbd> Roll</span>
+            <span><kbd>Shift</kbd>/<kbd>Ctrl</kbd> Throttle</span>
+            <span><kbd>Space</kbd> Pause</span>
+            <span><kbd>R</kbd> Reset</span>
+          </div>
+          <div class="manual-meters">
+            <div>
+              <span>THR</span>
+              <div class="bar-track"><div id="bar-throttle" class="bar-fill amber" style="width:55%"></div></div>
+              <b id="lbl-throttle">55%</b>
+            </div>
+            <div>
+              <span>GMB</span>
+              <b id="lbl-gimbal">+0.0° / +0.0°</b>
+            </div>
+          </div>
+        </div>
+
+        <!-- Toast / Error Banner -->
+        <div id="toast" class="toast" hidden></div>
+      </div>
+
+      <!-- Bottom Playback / Replay Scrubber Bar -->
+      <div class="scrubber-dock">
+        <div class="scrubber-meta">
+          <span id="scrub-source" class="mono-dim">Live Simulation Buffer</span>
+          <span id="scrub-frame" class="mono-dim">0 / 0 samples</span>
+          <label class="speed-select">
+            <span>Rate</span>
+            <select id="sim-speed">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="2">2.0×</option>
+            </select>
+          </label>
+        </div>
+        <input id="scrubber" type="range" min="0" max="1000" value="0" aria-label="Flight timeline scrubber">
+      </div>
+    </section>
+
+    <!-- Right Column: Live Engineering Telemetry & SVG Sparklines -->
+    <aside class="panel panel-right" aria-label="Telemetry & Engineering Charts">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>VEHICLE TELEMETRY</h2>
+          <span id="mat-chip" class="mono-dim">AL-LI 2195</span>
+        </div>
+        <div class="telem-grid">
+          <div class="telem-cell"><span>TOTAL MASS</span><b id="t-mass">11,420 kg</b></div>
+          <div class="telem-cell"><span>PROPELLANT</span><b id="t-fuel">65.0 %</b></div>
+          <div class="telem-cell"><span>CoM HEIGHT</span><b id="t-com">5.12 m</b></div>
+          <div class="telem-cell"><span>CoP HEIGHT</span><b id="t-cop">7.60 m</b></div>
+          <div class="telem-cell"><span>THRUST</span><b id="t-thrust">112.4 kN</b></div>
+          <div class="telem-cell"><span>NOZZLE TEMP</span><b id="t-temp">1,640 K</b></div>
+          <div class="telem-cell"><span>DYN PRESS q</span><b id="t-q">0.12 kPa</b></div>
+          <div class="telem-cell"><span>PAD DIST XY</span><b id="t-dist">10.0 m</b></div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>PROPELLANT TANKS</h2>
+          <span id="t-burn" class="mono-dim">0.0 kg/s</span>
+        </div>
+        <div class="tank-bars">
+          <div class="tank-row">
+            <span>LOX</span>
+            <div class="bar-track"><div id="bar-lox" class="bar-fill cyan" style="width:65%"></div></div>
+            <b id="lbl-lox">65%</b>
+          </div>
+          <div class="tank-row">
+            <span>RP-1</span>
+            <div class="bar-track"><div id="bar-rp1" class="bar-fill amber" style="width:65%"></div></div>
+            <b id="lbl-rp1">65%</b>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-section charts-stack">
+        <div class="section-head">
+          <h2>REAL-TIME SPARKLINES</h2>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>ALTITUDE (m) &amp; V_Z (m/s)</span>
+            <span class="chart-legend"><i class="lg-cyan"></i>Alt <i class="lg-amber"></i>Vz</span>
+          </div>
+          <svg id="spark-alt" class="sparkline" viewBox="0 0 280 74" preserveAspectRatio="none"></svg>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>THROTTLE (%) &amp; TILT (°)</span>
+            <span class="chart-legend"><i class="lg-amber"></i>Thr <i class="lg-emerald"></i>Tilt</span>
+          </div>
+          <svg id="spark-ctrl" class="sparkline" viewBox="0 0 280 74" preserveAspectRatio="none"></svg>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>MASS (t) &amp; CoM SHIFT (m)</span>
+            <span class="chart-legend"><i class="lg-violet"></i>Mass <i class="lg-cyan"></i>CoM</span>
+          </div>
+          <svg id="spark-mass" class="sparkline" viewBox="0 0 280 74" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

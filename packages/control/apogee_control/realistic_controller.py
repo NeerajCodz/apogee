@@ -384,13 +384,39 @@ class RealisticAutopilot:
                 mass_kg, p.hull_length_m, p.hull_radius_m, com_z
             )
 
-        lever_arm_m = max(0.5, com_z - p.nozzle_z_m)
+        com_body = (
+            np.asarray(phys["com_body_m"], dtype=np.float64)
+            if "com_body_m" in phys and phys["com_body_m"] is not None
+            else np.array([0.0, 0.0, com_z], dtype=np.float64)
+        )
+        lever_arm_m = max(0.5, float(com_body[2]) - p.nozzle_z_m)
 
-        pos_xy = pos[:2]
-        vel_xy = vel[:2]
+        # Support multi-engine cluster health scaling and moving pad targets.
+        engine_health = phys.get("engine_health")
+        if isinstance(engine_health, (list, tuple)) and len(engine_health) > 0:
+            active_frac = max(
+                0.15, sum(1 for h in engine_health if bool(h)) / len(engine_health)
+            )
+        else:
+            active_frac = 1.0
+        eff_max_thrust_n = p.max_thrust_n * active_frac
+
+        pad_pos = (
+            np.asarray(phys["pad_pos_m"], dtype=np.float64)
+            if "pad_pos_m" in phys and phys["pad_pos_m"] is not None
+            else np.zeros(3, dtype=np.float64)
+        )
+        pad_vel = (
+            np.asarray(phys["pad_vel_mps"], dtype=np.float64)
+            if "pad_vel_mps" in phys and phys["pad_vel_mps"] is not None
+            else np.zeros(3, dtype=np.float64)
+        )
+
+        pos_xy = pos[:2] - pad_pos[:2]
+        vel_xy = vel[:2] - pad_vel[:2]
         horiz_dist = float(np.linalg.norm(pos_xy))
         horiz_speed = float(np.linalg.norm(vel_xy))
-        vz = float(vel[2])
+        vz = float(vel[2] - pad_vel[2])
 
         # Touchdown cutoff latch for clean contact stabilization on pad.
         ground_contact_n = float(phys.get("ground_contact_n", 0.0) or 0.0)
@@ -421,7 +447,7 @@ class RealisticAutopilot:
             return np.array([-1.0, 0.0, 0.0, rcs_roll], dtype=np.float32)
 
         # --- Vertical Glideslope & Kinematic Braking Envelope ---
-        max_accel = p.max_thrust_n / mass_kg
+        max_accel = eff_max_thrust_n / mass_kg
         min_engine_accel = p.min_throttle * max_accel
         low_g_regime = min_engine_accel > 0.92 * gravity
         net_brake_accel = max(0.5, 0.82 * max_accel - gravity)
@@ -554,7 +580,7 @@ class RealisticAutopilot:
         thrust_des = mass_kg * max(
             math.hypot(a_xy_cmd[0], a_xy_cmd[1], az_cmd), az_cmd / cos_z
         )
-        min_engine_thrust = p.min_throttle * p.max_thrust_n
+        min_engine_thrust = p.min_throttle * eff_max_thrust_n
 
         # On low-gravity worlds (Moon/Mars), min_throttle * max_thrust can exceed weight.
         # Use tight hysteresis pulsing so average thrust matches gravity cleanly.
@@ -582,24 +608,24 @@ class RealisticAutopilot:
                 throttle_cmd = -1.0
             else:
                 thrust_cmd_n = float(
-                    np.clip(thrust_des, min_engine_thrust, p.max_thrust_n)
+                    np.clip(thrust_des, min_engine_thrust, eff_max_thrust_n)
                 )
                 throttle_cmd = map_thrust_to_throttle_cmd(
                     thrust_cmd_n,
-                    p.max_thrust_n,
+                    eff_max_thrust_n,
                     p.min_throttle,
                     allow_cutoff=False,
                 )
         else:
             min_airborne_thrust = (
-                max(p.min_throttle, g.min_airborne_thrust_frac) * p.max_thrust_n
+                max(p.min_throttle, g.min_airborne_thrust_frac) * eff_max_thrust_n
             )
             thrust_cmd_n = float(
-                np.clip(thrust_des, min_airborne_thrust, p.max_thrust_n)
+                np.clip(thrust_des, min_airborne_thrust, eff_max_thrust_n)
             )
             throttle_cmd = map_thrust_to_throttle_cmd(
                 thrust_cmd_n,
-                p.max_thrust_n,
+                eff_max_thrust_n,
                 p.min_throttle,
                 allow_cutoff=False,
             )
@@ -622,13 +648,13 @@ class RealisticAutopilot:
             omega_des_xy = omega_des_xy * (g.max_slew_rate_radps / omega_des_norm)
 
         # Scale rate loop gain gently with available physical torque authority.
-        t_eff = max(thrust_cmd_n, 0.25 * p.max_thrust_n)
+        t_eff = max(thrust_cmd_n, 0.25 * eff_max_thrust_n)
         alpha_max = (lever_arm_m * t_eff * math.sin(p.max_gimbal_rad)) / i_xy
         rate_kd = min(g.att_rate_kd, max(1.2, 2.2 * math.sqrt(max(0.1, alpha_max))))
         alpha_xy = rate_kd * (omega_des_xy - omega_b[:2])
 
-        tau_x_des = i_xy * float(alpha_xy[0])
-        tau_y_des = i_xy * float(alpha_xy[1])
+        tau_x_des = i_xy * float(alpha_xy[0]) + float(com_body[1]) * t_eff
+        tau_y_des = i_xy * float(alpha_xy[1]) - float(com_body[0]) * t_eff
 
         # Keep TVC gimbal aligned even during brief low-g throttle pulses so tail-off
         # thrust continues damping attitude rather than snapping the nozzle to zero.

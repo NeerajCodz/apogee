@@ -30,6 +30,7 @@ import gymnasium as gym
 import numpy as np
 import stable_baselines3 as sb3
 import torch
+from apogee_guidance import GFOLDGuidance
 from stable_baselines3 import PPO, SAC, TD3
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.noise import NormalActionNoise
@@ -48,6 +49,24 @@ from apogee_control.realistic_controller import (
 REALISTIC_ENV_ID = "Apogee/RealisticRocketLanding-v1"
 SUPPORTED_ALGORITHMS = ("ppo", "sac", "td3")
 SUPPORTED_MODES = ("residual", "direct")
+BUNDLED_RL_MODEL_RELPATH = Path("models") / "rl_landing_ppo"
+
+
+def _repo_root() -> Path:
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "configs" / "realistic.json").exists():
+            return parent
+    return here.parents[3]
+
+
+def find_bundled_checkpoint(repo_root: str | Path | None = None) -> Path | None:
+    """Return the bundled verified RL checkpoint directory if present and valid."""
+    root = _repo_root() if repo_root is None else Path(repo_root)
+    candidate = root / BUNDLED_RL_MODEL_RELPATH
+    if (candidate / "manifest.json").exists() and (candidate / "model.zip").exists():
+        return candidate
+    return None
 
 
 def _file_sha256(path: Path) -> str:
@@ -76,6 +95,13 @@ class RealisticTrainConfig:
     bc_warmstart_episodes: int = 0
     bc_epochs: int = 10
     bc_learning_rate: float = 1e-3
+    dagger_rounds: int = 0
+    dagger_episodes_per_round: int = 12
+    bc_init_log_std: float = -2.4
+    expert_policy: str = "autopilot"
+    ppo_clip_range: float = 0.2
+    ppo_target_kl: float | None = None
+    ent_coef: float = 0.002
     curriculum: bool = True
     domain_randomization: bool = True
     planet: str = "earth"
@@ -368,6 +394,16 @@ class RealisticTrainingCallback(BaseCallback):
             self._emit_snapshot()
 
 
+def _make_expert(raw_env: Any, expert_policy: str, episode_idx: int) -> Any:
+    choice = expert_policy.lower()
+    if choice == "gfold" or (choice == "mixed" and episode_idx % 2 == 1):
+        ctrl = GFOLDGuidance.from_env(raw_env)
+    else:
+        ctrl = RealisticAutopilot.from_env(raw_env)
+    ctrl.reset()
+    return ctrl
+
+
 def _bc_warmstart(
     model: sb3.common.base_class.BaseAlgorithm,
     vec_env: VecNormalize,
@@ -376,69 +412,143 @@ def _bc_warmstart(
     epochs: int,
     learning_rate: float,
     seed: int,
+    dagger_rounds: int = 0,
+    dagger_episodes_per_round: int = 12,
+    init_log_std: float = -2.4,
+    expert_policy: str = "autopilot",
+    gamma: float = 0.99,
 ) -> dict[str, Any]:
-    """Warm-start an SB3 continuous actor via Behavioral Cloning from RealisticAutopilot."""
-    obs_list: list[np.ndarray] = []
+    """Warm-start an SB3 continuous actor (and PPO critic) via BC + optional DAgger."""
+    raw_obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
+    ret_list: list[float] = []
     raw_env = vec_env.venv.envs[0]
 
-    for ep in range(episodes):
-        obs_raw, info = raw_env.reset(seed=seed + 10_000 + ep)
-        ap = RealisticAutopilot.from_env(raw_env)
-        ap.reset()
-        for _ in range(800):
-            act = ap(obs_raw, info=info)
-            vec_env.obs_rms.update(np.asarray(obs_raw, dtype=np.float64)[None, :])
-            obs_norm = vec_env.normalize_obs(np.asarray(obs_raw, dtype=np.float32))
-            obs_list.append(obs_norm.astype(np.float32))
-            act_list.append(act.astype(np.float32))
-            obs_raw, _, terminated, truncated, info = raw_env.step(act)
+    def _collect_episode(ep_idx: int, *, use_student: bool) -> None:
+        obs_raw, info = raw_env.reset(seed=seed + 10_000 + ep_idx)
+        expert = _make_expert(raw_env, expert_policy, ep_idx)
+        ep_obs: list[np.ndarray] = []
+        ep_act: list[np.ndarray] = []
+        ep_rew: list[float] = []
+        for _ in range(1200):
+            expert_act = expert(obs_raw, info=info)
+            ep_obs.append(np.asarray(obs_raw, dtype=np.float32))
+            ep_act.append(np.asarray(expert_act, dtype=np.float32))
+            if not use_student:
+                vec_env.obs_rms.update(np.asarray(obs_raw, dtype=np.float64)[None, :])
+                step_act = expert_act
+            else:
+                obs_n = vec_env.normalize_obs(np.asarray(obs_raw, dtype=np.float32))
+                pred_act, _ = model.predict(obs_n, deterministic=True)
+                step_act = np.clip(np.asarray(pred_act, dtype=np.float32), -1.0, 1.0)
+            obs_raw, rew, terminated, truncated, info = raw_env.step(step_act)
+            ep_rew.append(float(rew))
             if terminated or truncated:
                 break
 
-    if not obs_list:
-        return {"samples": 0, "final_mse": None}
+        # Compute discounted Monte-Carlo returns for PPO critic warm-start.
+        g = 0.0
+        ep_returns = [0.0] * len(ep_rew)
+        for t in range(len(ep_rew) - 1, -1, -1):
+            g = ep_rew[t] + gamma * g
+            ep_returns[t] = g
+        raw_obs_list.extend(ep_obs)
+        act_list.extend(ep_act)
+        ret_list.extend(ep_returns)
 
-    x = torch.as_tensor(np.asarray(obs_list, dtype=np.float32), device=model.device)
-    y = torch.as_tensor(np.asarray(act_list, dtype=np.float32), device=model.device)
+    for ep in range(episodes):
+        _collect_episode(ep, use_student=False)
+
+    if not raw_obs_list:
+        return {"samples": 0, "final_mse": None, "dagger_rounds": 0}
 
     policy = model.policy
     if hasattr(policy, "actor"):
-        actor_module = policy.actor
-        params = list(actor_module.parameters())
+        params = list(policy.actor.parameters())
     else:
-        actor_module = policy
         params = list(policy.parameters())
 
-    optimizer = torch.optim.Adam(params, lr=learning_rate)
-    batch_size = min(128, len(obs_list))
     rng = np.random.default_rng(seed)
-    final_loss = 0.0
 
-    policy.set_training_mode(True)
-    for _ in range(max(1, epochs)):
-        idx = rng.permutation(len(obs_list))
-        for start in range(0, len(obs_list), batch_size):
-            batch = idx[start : start + batch_size]
-            xb = x[batch]
-            yb = y[batch]
-            if isinstance(model, PPO):
-                dist = policy.get_distribution(xb)
-                pred = torch.clamp(dist.distribution.mean, -1.0, 1.0)
-            elif isinstance(model, SAC):
-                mean_actions, _, _ = policy.actor.get_action_dist_params(xb)
-                pred = torch.tanh(mean_actions)
-            else:
-                pred = policy.actor(xb)
-            loss = torch.nn.functional.mse_loss(pred, yb)
-            optimizer.zero_grad()
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(params, 1.0)
-            optimizer.step()
-            final_loss = float(loss.item())
-    policy.set_training_mode(False)
+    def _fit_supervised(n_epochs: int, lr: float) -> tuple[float, float | None]:
+        obs_normed = np.asarray(
+            [vec_env.normalize_obs(o) for o in raw_obs_list], dtype=np.float32
+        )
+        x = torch.as_tensor(obs_normed, device=model.device)
+        y = torch.as_tensor(np.asarray(act_list, dtype=np.float32), device=model.device)
+        v_target = torch.as_tensor(
+            np.asarray(ret_list, dtype=np.float32), device=model.device
+        ).unsqueeze(-1)
 
-    return {"samples": len(obs_list), "final_mse": round(final_loss, 6)}
+        optimizer = torch.optim.Adam(params, lr=lr)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=max(1, n_epochs), eta_min=lr * 0.15
+        )
+        batch_size = min(256, len(raw_obs_list))
+        final_actor_loss = 0.0
+        final_critic_loss: float | None = None
+
+        policy.set_training_mode(True)
+        for _ in range(max(1, n_epochs)):
+            idx = rng.permutation(len(raw_obs_list))
+            for start in range(0, len(raw_obs_list), batch_size):
+                batch = idx[start : start + batch_size]
+                xb = x[batch]
+                yb = y[batch]
+                if isinstance(model, PPO):
+                    dist = policy.get_distribution(xb)
+                    pred = torch.clamp(dist.distribution.mean, -1.0, 1.0)
+                    actor_loss = torch.nn.functional.smooth_l1_loss(pred, yb, beta=0.1)
+                    v_pred = policy.predict_values(xb)
+                    # Normalize return scale roughly to prevent critic gradients from dominating actor
+                    v_scale = max(10.0, float(v_target.std().item()))
+                    critic_loss = torch.nn.functional.mse_loss(
+                        v_pred / v_scale, v_target[batch] / v_scale
+                    )
+                    loss = actor_loss + 0.15 * critic_loss
+                    final_critic_loss = float(critic_loss.item())
+                elif isinstance(model, SAC):
+                    mean_actions, _, _ = policy.actor.get_action_dist_params(xb)
+                    pred = torch.tanh(mean_actions)
+                    actor_loss = torch.nn.functional.mse_loss(pred, yb)
+                    loss = actor_loss
+                else:
+                    pred = policy.actor(xb)
+                    actor_loss = torch.nn.functional.mse_loss(pred, yb)
+                    loss = actor_loss
+                optimizer.zero_grad()
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(params, 1.0)
+                optimizer.step()
+                final_actor_loss = float(actor_loss.item())
+            scheduler.step()
+        policy.set_training_mode(False)
+        return final_actor_loss, final_critic_loss
+
+    final_loss, critic_loss = _fit_supervised(epochs, learning_rate)
+
+    # Optional DAgger rounds eliminate covariate shift on continuous 3D rocket landing.
+    ep_counter = episodes
+    for rnd in range(max(0, int(dagger_rounds))):
+        for _ in range(max(1, int(dagger_episodes_per_round))):
+            _collect_episode(ep_counter, use_student=True)
+            ep_counter += 1
+        final_loss, critic_loss = _fit_supervised(
+            max(8, epochs // 2), learning_rate * (0.7 ** (rnd + 1))
+        )
+
+    # Tighten initial Gaussian exploration std for PPO so fine-tuning refines safely.
+    if isinstance(model, PPO) and hasattr(policy, "log_std"):
+        with torch.no_grad():
+            policy.log_std.fill_(float(init_log_std))
+
+    return {
+        "samples": len(raw_obs_list),
+        "final_mse": round(final_loss, 6),
+        "critic_mse": None if critic_loss is None else round(critic_loss, 6),
+        "dagger_rounds": int(max(0, dagger_rounds)),
+        "expert_policy": expert_policy,
+    }
 
 
 def _build_sb3_model(
@@ -459,8 +569,9 @@ def _build_sb3_model(
             n_epochs=8,
             gamma=0.99,
             gae_lambda=0.95,
-            clip_range=0.2,
-            ent_coef=0.002,
+            clip_range=cfg.ppo_clip_range,
+            target_kl=cfg.ppo_target_kl,
+            ent_coef=cfg.ent_coef,
             policy_kwargs=policy_kwargs,
             device=cfg.device,
             seed=cfg.seed,
@@ -525,6 +636,7 @@ def train_realistic(
     config: RealisticTrainConfig | None = None,
     *,
     output: str | Path = "runs/realistic",
+    exact_dir: bool = False,
     env_factory: Callable[[], gym.Env] | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     cancel_event: threading.Event | None = None,
@@ -533,8 +645,12 @@ def train_realistic(
     cfg = config if config is not None else RealisticTrainConfig.from_preset()
     make_base = env_factory if env_factory is not None else _default_env_factory(cfg)
 
-    run_id = f"realistic-{cfg.algorithm}-{cfg.mode}-{cfg.seed}-{uuid4().hex[:8]}"
-    run_dir = Path(output) / run_id
+    if exact_dir:
+        run_dir = Path(output)
+        run_id = run_dir.name
+    else:
+        run_id = f"realistic-{cfg.algorithm}-{cfg.mode}-{cfg.seed}-{uuid4().hex[:8]}"
+        run_dir = Path(output) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
 
     metrics_path = run_dir / "metrics.jsonl"
@@ -589,6 +705,10 @@ def train_realistic(
                 epochs=cfg.bc_epochs,
                 learning_rate=cfg.bc_learning_rate,
                 seed=cfg.seed,
+                dagger_rounds=cfg.dagger_rounds,
+                dagger_episodes_per_round=cfg.dagger_episodes_per_round,
+                init_log_std=cfg.bc_init_log_std,
+                expert_policy=cfg.expert_policy,
             )
 
         callback = RealisticTrainingCallback(
@@ -763,17 +883,24 @@ def load_realistic_policy(run_dir: str | Path) -> RealisticPolicy:
 
 def list_realistic_checkpoints(
     root: str | Path = "runs/realistic",
+    *,
+    include_bundled: bool = False,
+    repo_root: str | Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Discover valid realistic RL checkpoints under ``root``."""
+    """Discover valid realistic RL checkpoints under ``root`` (and optionally bundled models)."""
     base = Path(root)
-    if not base.exists():
-        return []
     found: list[dict[str, Any]] = []
-    for manifest_path in sorted(base.glob("*/manifest.json"), reverse=True):
+    seen_paths: set[str] = set()
+
+    def _add_manifest(manifest_path: Path, *, bundled: bool = False) -> None:
         try:
+            resolved = str(manifest_path.parent.resolve())
+            if resolved in seen_paths:
+                return
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
             if data.get("schema_version") != 2:
-                continue
+                return
+            seen_paths.add(resolved)
             found.append(
                 {
                     "run_id": data.get("run_id", manifest_path.parent.name),
@@ -784,10 +911,21 @@ def list_realistic_checkpoints(
                     "mean_reward": data.get("mean_reward"),
                     "landing_rate": data.get("landing_rate"),
                     "created_utc": data.get("created_utc"),
+                    "bundled": bundled,
                 }
             )
         except (OSError, json.JSONDecodeError, KeyError):
-            continue
+            return
+
+    if base.exists():
+        for manifest_path in sorted(base.glob("*/manifest.json"), reverse=True):
+            _add_manifest(manifest_path, bundled=False)
+
+    if include_bundled:
+        bundled_dir = find_bundled_checkpoint(repo_root)
+        if bundled_dir is not None:
+            _add_manifest(bundled_dir / "manifest.json", bundled=True)
+
     return found
 
 

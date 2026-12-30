@@ -1,0 +1,734 @@
+{
+  "schema_version": 2,
+  "environment": "Apogee/RealisticRocketLanding-v1",
+  "checkpoint": "models/rl_landing_ppo",
+  "policy_mode": "direct",
+  "algorithm": "ppo",
+  "net_arch": [
+    64,
+    64
+  ],
+  "training_wall_s": 269.29,
+  "eval_config": {
+    "seeds": [
+      5000,
+      5001,
+      5002,
+      5003,
+      5004,
+      5005,
+      5006,
+      5007,
+      5008,
+      5009,
+      5010,
+      5011,
+      5012,
+      5013,
+      5014,
+      5015,
+      5016,
+      5017,
+      5018,
+      5019
+    ],
+    "planet": "earth",
+    "material_preset": "al_li_2195",
+    "wind_speed_mps": 5.0,
+    "turbulence": 0.3
+  },
+  "results": {
+    "rl": {
+      "episodes_count": 20,
+      "landing_rate": 1.0,
+      "crash_rate": 0.0,
+      "timeout_rate": 0.0,
+      "mean_reward": 222.316,
+      "mean_landing_error_m": 1.094,
+      "mean_touchdown_vz_mps": 0.169,
+      "mean_touchdown_tilt_deg": 1.53,
+      "mean_fuel_remaining_frac": 0.7212,
+      "seed_outcomes": [
+        {
+          "seed": 5000,
+          "outcome": "landed",
+          "landing_error_m": 1.313,
+          "touchdown_vz_mps": 0.284,
+          "fuel_remaining_frac": 0.675,
+          "reward": 215.266
+        },
+        {
+          "seed": 5001,
+          "outcome": "landed",
+          "landing_error_m": 0.776,
+          "touchdown_vz_mps": 0.229,
+          "fuel_remaining_frac": 0.7853,
+          "reward": 224.756
+        },
+        {
+          "seed": 5002,
+          "outcome": "landed",
+          "landing_error_m": 0.591,
+          "touchdown_vz_mps": 0.032,
+          "fuel_remaining_frac": 0.6958,
+          "reward": 227.579
+        },
+        {
+          "seed": 5003,
+          "outcome": "landed",
+          "landing_error_m": 0.964,
+          "touchdown_vz_mps": 0.014,
+          "fuel_remaining_frac": 0.7167,
+          "reward": 226.999
+        },
+        {
+          "seed": 5004,
+          "outcome": "landed",
+          "landing_error_m": 1.551,
+          "touchdown_vz_mps": 0.394,
+          "fuel_remaining_frac": 0.6462,
+          "reward": 212.742
+        },
+        {
+          "seed": 5005,
+          "outcome": "landed",
+          "landing_error_m": 1.273,
+          "touchdown_vz_mps": 0.292,
+          "fuel_remaining_frac": 0.8191,
+          "reward": 216.788
+        },
+        {
+          "seed": 5006,
+          "outcome": "landed",
+          "landing_error_m": 1.406,
+          "touchdown_vz_mps": 0.278,
+          "fuel_remaining_frac": 0.7262,
+          "reward": 217.301
+        },
+        {
+          "seed": 5007,
+          "outcome": "landed",
+          "landing_error_m": 1.101,
+          "touchdown_vz_mps": 0.31,
+          "fuel_remaining_frac": 0.6338,
+          "reward": 221.151
+        },
+        {
+          "seed": 5008,
+          "outcome": "landed",
+          "landing_error_m": 1.483,
+          "touchdown_vz_mps": 0.044,
+          "fuel_remaining_frac": 0.632,
+          "reward": 219.985
+        },
+        {
+          "seed": 5009,
+          "outcome": "landed",
+          "landing_error_m": 0.785,
+          "touchdown_vz_mps": 0.06,
+          "fuel_remaining_frac": 0.7057,
+          "reward": 229.861
+        },
+        {
+          "seed": 5010,
+          "outcome": "landed",
+          "landing_error_m": 0.712,
+          "touchdown_vz_mps": 0.198,
+          "fuel_remaining_frac": 0.8162,
+          "reward": 226.412
+        },
+        {
+          "seed": 5011,
+          "outcome": "landed",
+          "landing_error_m": 1.396,
+          "touchdown_vz_mps": 0.288,
+          "fuel_remaining_frac": 0.8353,
+          "reward": 221.544
+        },
+        {
+          "seed": 5012,
+          "outcome": "landed",
+          "landing_error_m": 1.878,
+          "touchdown_vz_mps": 0.132,
+          "fuel_remaining_frac": 0.7232,
+          "reward": 215.054
+        },
+        {
+          "seed": 5013,
+          "outcome": "landed",
+          "landing_error_m": 0.867,
+          "touchdown_vz_mps": 0.071,
+          "fuel_remaining_frac": 0.7215,
+          "reward": 224.085
+        },
+        {
+          "seed": 5014,
+          "outcome": "landed",
+          "landing_error_m": 0.8,
+          "touchdown_vz_mps": 0.298,
+          "fuel_remaining_frac": 0.7721,
+          "reward": 223.222
+        },
+        {
+          "seed": 5015,
+          "outcome": "landed",
+          "landing_error_m": 0.279,
+          "touchdown_vz_mps": 0.182,
+          "fuel_remaining_frac": 0.7033,
+          "reward": 229.983
+        },
+        {
+          "seed": 5016,
+          "outcome": "landed",
+          "landing_error_m": 0.93,
+          "touchdown_vz_mps": 0.027,
+          "fuel_remaining_frac": 0.7457,
+          "reward": 229.076
+        },
+        {
+          "seed": 5017,
+          "outcome": "landed",
+          "landing_error_m": 1.144,
+          "touchdown_vz_mps": 0.044,
+          "fuel_remaining_frac": 0.746,
+          "reward": 220.491
+        },
+        {
+          "seed": 5018,
+          "outcome": "landed",
+          "landing_error_m": 1.519,
+          "touchdown_vz_mps": 0.149,
+          "fuel_remaining_frac": 0.667,
+          "reward": 220.59
+        },
+        {
+          "seed": 5019,
+          "outcome": "landed",
+          "landing_error_m": 1.107,
+          "touchdown_vz_mps": 0.049,
+          "fuel_remaining_frac": 0.6584,
+          "reward": 223.435
+        }
+      ]
+    },
+    "autopilot": {
+      "episodes_count": 20,
+      "landing_rate": 1.0,
+      "crash_rate": 0.0,
+      "timeout_rate": 0.0,
+      "mean_reward": 229.949,
+      "mean_landing_error_m": 0.452,
+      "mean_touchdown_vz_mps": 0.112,
+      "mean_touchdown_tilt_deg": 0.76,
+      "mean_fuel_remaining_frac": 0.6864,
+      "seed_outcomes": [
+        {
+          "seed": 5000,
+          "outcome": "landed",
+          "landing_error_m": 0.361,
+          "touchdown_vz_mps": 0.057,
+          "fuel_remaining_frac": 0.6417,
+          "reward": 228.672
+        },
+        {
+          "seed": 5001,
+          "outcome": "landed",
+          "landing_error_m": 0.616,
+          "touchdown_vz_mps": 0.299,
+          "fuel_remaining_frac": 0.7548,
+          "reward": 225.829
+        },
+        {
+          "seed": 5002,
+          "outcome": "landed",
+          "landing_error_m": 0.43,
+          "touchdown_vz_mps": 0.018,
+          "fuel_remaining_frac": 0.6615,
+          "reward": 230.755
+        },
+        {
+          "seed": 5003,
+          "outcome": "landed",
+          "landing_error_m": 0.355,
+          "touchdown_vz_mps": 0.067,
+          "fuel_remaining_frac": 0.6815,
+          "reward": 232.779
+        },
+        {
+          "seed": 5004,
+          "outcome": "landed",
+          "landing_error_m": 0.719,
+          "touchdown_vz_mps": 0.239,
+          "fuel_remaining_frac": 0.6107,
+          "reward": 222.782
+        },
+        {
+          "seed": 5005,
+          "outcome": "landed",
+          "landing_error_m": 0.532,
+          "touchdown_vz_mps": 0.194,
+          "fuel_remaining_frac": 0.7856,
+          "reward": 225.658
+        },
+        {
+          "seed": 5006,
+          "outcome": "landed",
+          "landing_error_m": 0.434,
+          "touchdown_vz_mps": 0.048,
+          "fuel_remaining_frac": 0.6929,
+          "reward": 230.272
+        },
+        {
+          "seed": 5007,
+          "outcome": "landed",
+          "landing_error_m": 0.788,
+          "touchdown_vz_mps": 0.3,
+          "fuel_remaining_frac": 0.5949,
+          "reward": 225.824
+        },
+        {
+          "seed": 5008,
+          "outcome": "landed",
+          "landing_error_m": 0.728,
+          "touchdown_vz_mps": 0.301,
+          "fuel_remaining_frac": 0.5975,
+          "reward": 222.685
+        },
+        {
+          "seed": 5009,
+          "outcome": "landed",
+          "landing_error_m": 0.357,
+          "touchdown_vz_mps": 0.061,
+          "fuel_remaining_frac": 0.6671,
+          "reward": 234.898
+        },
+        {
+          "seed": 5010,
+          "outcome": "landed",
+          "landing_error_m": 0.26,
+          "touchdown_vz_mps": 0.018,
+          "fuel_remaining_frac": 0.7891,
+          "reward": 234.597
+        },
+        {
+          "seed": 5011,
+          "outcome": "landed",
+          "landing_error_m": 0.357,
+          "touchdown_vz_mps": 0.02,
+          "fuel_remaining_frac": 0.7977,
+          "reward": 236.314
+        },
+        {
+          "seed": 5012,
+          "outcome": "landed",
+          "landing_error_m": 0.025,
+          "touchdown_vz_mps": 0.098,
+          "fuel_remaining_frac": 0.6928,
+          "reward": 231.75
+        },
+        {
+          "seed": 5013,
+          "outcome": "landed",
+          "landing_error_m": 0.377,
+          "touchdown_vz_mps": 0.075,
+          "fuel_remaining_frac": 0.6828,
+          "reward": 229.491
+        },
+        {
+          "seed": 5014,
+          "outcome": "landed",
+          "landing_error_m": 0.805,
+          "touchdown_vz_mps": 0.047,
+          "fuel_remaining_frac": 0.7453,
+          "reward": 228.163
+        },
+        {
+          "seed": 5015,
+          "outcome": "landed",
+          "landing_error_m": 0.04,
+          "touchdown_vz_mps": 0.002,
+          "fuel_remaining_frac": 0.6703,
+          "reward": 237.203
+        },
+        {
+          "seed": 5016,
+          "outcome": "landed",
+          "landing_error_m": 0.907,
+          "touchdown_vz_mps": 0.083,
+          "fuel_remaining_frac": 0.7102,
+          "reward": 228.671
+        },
+        {
+          "seed": 5017,
+          "outcome": "landed",
+          "landing_error_m": 0.099,
+          "touchdown_vz_mps": 0.118,
+          "fuel_remaining_frac": 0.7095,
+          "reward": 229.531
+        },
+        {
+          "seed": 5018,
+          "outcome": "landed",
+          "landing_error_m": 0.755,
+          "touchdown_vz_mps": 0.189,
+          "fuel_remaining_frac": 0.6274,
+          "reward": 227.791
+        },
+        {
+          "seed": 5019,
+          "outcome": "landed",
+          "landing_error_m": 0.097,
+          "touchdown_vz_mps": 0.009,
+          "fuel_remaining_frac": 0.6148,
+          "reward": 235.312
+        }
+      ]
+    },
+    "gfold": {
+      "episodes_count": 20,
+      "landing_rate": 1.0,
+      "crash_rate": 0.0,
+      "timeout_rate": 0.0,
+      "mean_reward": 225.308,
+      "mean_landing_error_m": 0.7,
+      "mean_touchdown_vz_mps": 0.195,
+      "mean_touchdown_tilt_deg": 1.05,
+      "mean_fuel_remaining_frac": 0.7117,
+      "seed_outcomes": [
+        {
+          "seed": 5000,
+          "outcome": "landed",
+          "landing_error_m": 0.76,
+          "touchdown_vz_mps": 0.318,
+          "fuel_remaining_frac": 0.6502,
+          "reward": 219.918
+        },
+        {
+          "seed": 5001,
+          "outcome": "landed",
+          "landing_error_m": 0.673,
+          "touchdown_vz_mps": 0.319,
+          "fuel_remaining_frac": 0.7839,
+          "reward": 224.229
+        },
+        {
+          "seed": 5002,
+          "outcome": "landed",
+          "landing_error_m": 0.989,
+          "touchdown_vz_mps": 0.193,
+          "fuel_remaining_frac": 0.6746,
+          "reward": 222.086
+        },
+        {
+          "seed": 5003,
+          "outcome": "landed",
+          "landing_error_m": 0.519,
+          "touchdown_vz_mps": 0.105,
+          "fuel_remaining_frac": 0.7107,
+          "reward": 229.556
+        },
+        {
+          "seed": 5004,
+          "outcome": "landed",
+          "landing_error_m": 0.938,
+          "touchdown_vz_mps": 0.004,
+          "fuel_remaining_frac": 0.6356,
+          "reward": 223.854
+        },
+        {
+          "seed": 5005,
+          "outcome": "landed",
+          "landing_error_m": 0.901,
+          "touchdown_vz_mps": 0.28,
+          "fuel_remaining_frac": 0.8013,
+          "reward": 220.337
+        },
+        {
+          "seed": 5006,
+          "outcome": "landed",
+          "landing_error_m": 0.753,
+          "touchdown_vz_mps": 0.248,
+          "fuel_remaining_frac": 0.7219,
+          "reward": 222.546
+        },
+        {
+          "seed": 5007,
+          "outcome": "landed",
+          "landing_error_m": 0.24,
+          "touchdown_vz_mps": 0.168,
+          "fuel_remaining_frac": 0.628,
+          "reward": 232.355
+        },
+        {
+          "seed": 5008,
+          "outcome": "landed",
+          "landing_error_m": 0.435,
+          "touchdown_vz_mps": 0.05,
+          "fuel_remaining_frac": 0.622,
+          "reward": 229.335
+        },
+        {
+          "seed": 5009,
+          "outcome": "landed",
+          "landing_error_m": 0.82,
+          "touchdown_vz_mps": 0.003,
+          "fuel_remaining_frac": 0.7031,
+          "reward": 230.395
+        },
+        {
+          "seed": 5010,
+          "outcome": "landed",
+          "landing_error_m": 0.726,
+          "touchdown_vz_mps": 0.248,
+          "fuel_remaining_frac": 0.8153,
+          "reward": 225.079
+        },
+        {
+          "seed": 5011,
+          "outcome": "landed",
+          "landing_error_m": 0.62,
+          "touchdown_vz_mps": 0.198,
+          "fuel_remaining_frac": 0.8284,
+          "reward": 229.687
+        },
+        {
+          "seed": 5012,
+          "outcome": "landed",
+          "landing_error_m": 0.467,
+          "touchdown_vz_mps": 0.146,
+          "fuel_remaining_frac": 0.7167,
+          "reward": 225.478
+        },
+        {
+          "seed": 5013,
+          "outcome": "landed",
+          "landing_error_m": 0.792,
+          "touchdown_vz_mps": 0.297,
+          "fuel_remaining_frac": 0.6986,
+          "reward": 221.011
+        },
+        {
+          "seed": 5014,
+          "outcome": "landed",
+          "landing_error_m": 0.818,
+          "touchdown_vz_mps": 0.289,
+          "fuel_remaining_frac": 0.7712,
+          "reward": 223.22
+        },
+        {
+          "seed": 5015,
+          "outcome": "landed",
+          "landing_error_m": 0.759,
+          "touchdown_vz_mps": 0.308,
+          "fuel_remaining_frac": 0.7023,
+          "reward": 223.536
+        },
+        {
+          "seed": 5016,
+          "outcome": "landed",
+          "landing_error_m": 0.822,
+          "touchdown_vz_mps": 0.271,
+          "fuel_remaining_frac": 0.7382,
+          "reward": 225.599
+        },
+        {
+          "seed": 5017,
+          "outcome": "landed",
+          "landing_error_m": 0.996,
+          "touchdown_vz_mps": 0.22,
+          "fuel_remaining_frac": 0.7241,
+          "reward": 219.081
+        },
+        {
+          "seed": 5018,
+          "outcome": "landed",
+          "landing_error_m": 0.244,
+          "touchdown_vz_mps": 0.007,
+          "fuel_remaining_frac": 0.6605,
+          "reward": 235.069
+        },
+        {
+          "seed": 5019,
+          "outcome": "landed",
+          "landing_error_m": 0.721,
+          "touchdown_vz_mps": 0.228,
+          "fuel_remaining_frac": 0.648,
+          "reward": 223.781
+        }
+      ]
+    },
+    "mpc": {
+      "episodes_count": 20,
+      "landing_rate": 1.0,
+      "crash_rate": 0.0,
+      "timeout_rate": 0.0,
+      "mean_reward": 228.133,
+      "mean_landing_error_m": 0.568,
+      "mean_touchdown_vz_mps": 0.141,
+      "mean_touchdown_tilt_deg": 0.91,
+      "mean_fuel_remaining_frac": 0.6906,
+      "seed_outcomes": [
+        {
+          "seed": 5000,
+          "outcome": "landed",
+          "landing_error_m": 0.696,
+          "touchdown_vz_mps": 0.355,
+          "fuel_remaining_frac": 0.6458,
+          "reward": 220.27
+        },
+        {
+          "seed": 5001,
+          "outcome": "landed",
+          "landing_error_m": 0.703,
+          "touchdown_vz_mps": 0.214,
+          "fuel_remaining_frac": 0.7584,
+          "reward": 226.201
+        },
+        {
+          "seed": 5002,
+          "outcome": "landed",
+          "landing_error_m": 0.431,
+          "touchdown_vz_mps": 0.085,
+          "fuel_remaining_frac": 0.6647,
+          "reward": 229.28
+        },
+        {
+          "seed": 5003,
+          "outcome": "landed",
+          "landing_error_m": 0.611,
+          "touchdown_vz_mps": 0.241,
+          "fuel_remaining_frac": 0.687,
+          "reward": 226.964
+        },
+        {
+          "seed": 5004,
+          "outcome": "landed",
+          "landing_error_m": 0.825,
+          "touchdown_vz_mps": 0.287,
+          "fuel_remaining_frac": 0.6154,
+          "reward": 220.862
+        },
+        {
+          "seed": 5005,
+          "outcome": "landed",
+          "landing_error_m": 0.481,
+          "touchdown_vz_mps": 0.081,
+          "fuel_remaining_frac": 0.7911,
+          "reward": 228.033
+        },
+        {
+          "seed": 5006,
+          "outcome": "landed",
+          "landing_error_m": 0.564,
+          "touchdown_vz_mps": 0.115,
+          "fuel_remaining_frac": 0.6984,
+          "reward": 227.541
+        },
+        {
+          "seed": 5007,
+          "outcome": "landed",
+          "landing_error_m": 0.654,
+          "touchdown_vz_mps": 0.195,
+          "fuel_remaining_frac": 0.5959,
+          "reward": 228.371
+        },
+        {
+          "seed": 5008,
+          "outcome": "landed",
+          "landing_error_m": 0.218,
+          "touchdown_vz_mps": 0.036,
+          "fuel_remaining_frac": 0.5916,
+          "reward": 232.68
+        },
+        {
+          "seed": 5009,
+          "outcome": "landed",
+          "landing_error_m": 0.214,
+          "touchdown_vz_mps": 0.077,
+          "fuel_remaining_frac": 0.6716,
+          "reward": 235.876
+        },
+        {
+          "seed": 5010,
+          "outcome": "landed",
+          "landing_error_m": 0.307,
+          "touchdown_vz_mps": 0.083,
+          "fuel_remaining_frac": 0.7926,
+          "reward": 232.777
+        },
+        {
+          "seed": 5011,
+          "outcome": "landed",
+          "landing_error_m": 0.768,
+          "touchdown_vz_mps": 0.106,
+          "fuel_remaining_frac": 0.8038,
+          "reward": 230.299
+        },
+        {
+          "seed": 5012,
+          "outcome": "landed",
+          "landing_error_m": 0.343,
+          "touchdown_vz_mps": 0.008,
+          "fuel_remaining_frac": 0.6975,
+          "reward": 230.17
+        },
+        {
+          "seed": 5013,
+          "outcome": "landed",
+          "landing_error_m": 0.137,
+          "touchdown_vz_mps": 0.029,
+          "fuel_remaining_frac": 0.6882,
+          "reward": 232.484
+        },
+        {
+          "seed": 5014,
+          "outcome": "landed",
+          "landing_error_m": 0.926,
+          "touchdown_vz_mps": 0.307,
+          "fuel_remaining_frac": 0.7481,
+          "reward": 222.546
+        },
+        {
+          "seed": 5015,
+          "outcome": "landed",
+          "landing_error_m": 0.64,
+          "touchdown_vz_mps": 0.227,
+          "fuel_remaining_frac": 0.6781,
+          "reward": 226.76
+        },
+        {
+          "seed": 5016,
+          "outcome": "landed",
+          "landing_error_m": 1.068,
+          "touchdown_vz_mps": 0.085,
+          "fuel_remaining_frac": 0.7142,
+          "reward": 227.009
+        },
+        {
+          "seed": 5017,
+          "outcome": "landed",
+          "landing_error_m": 0.492,
+          "touchdown_vz_mps": 0.005,
+          "fuel_remaining_frac": 0.7169,
+          "reward": 227.673
+        },
+        {
+          "seed": 5018,
+          "outcome": "landed",
+          "landing_error_m": 0.72,
+          "touchdown_vz_mps": 0.058,
+          "fuel_remaining_frac": 0.6309,
+          "reward": 230.508
+        },
+        {
+          "seed": 5019,
+          "outcome": "landed",
+          "landing_error_m": 0.568,
+          "touchdown_vz_mps": 0.224,
+          "fuel_remaining_frac": 0.6218,
+          "reward": 226.352
+        }
+      ]
+    }
+  }
+}

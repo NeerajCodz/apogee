@@ -1,6 +1,7 @@
 """Thin entrypoint re-exporting APOGEE's realistic RL training pipeline."""
 
 from apogee_control.realistic_train import (
+    BUNDLED_RL_MODEL_RELPATH,
     REALISTIC_ENV_ID,
     SUPPORTED_ALGORITHMS,
     SUPPORTED_MODES,
@@ -10,6 +11,7 @@ from apogee_control.realistic_train import (
     RealisticTrainingCallback,
     ResidualAutopilotWrapper,
     evaluate_policy_on_env,
+    find_bundled_checkpoint,
     list_realistic_checkpoints,
     load_realistic_policy,
     main,
@@ -17,6 +19,7 @@ from apogee_control.realistic_train import (
 )
 
 __all__ = [
+    "BUNDLED_RL_MODEL_RELPATH",
     "REALISTIC_ENV_ID",
     "SUPPORTED_ALGORITHMS",
     "SUPPORTED_MODES",
@@ -26,6 +29,7 @@ __all__ = [
     "RealisticTrainingCallback",
     "ResidualAutopilotWrapper",
     "evaluate_policy_on_env",
+    "find_bundled_checkpoint",
     "list_realistic_checkpoints",
     "load_realistic_policy",
     "main",

@@ -129,3 +129,38 @@ def test_training_supports_early_cancellation(tmp_path):
         cancel_event=cancel,
     )
     assert (run_dir / "manifest.json").exists()
+
+
+def test_bundled_rl_checkpoint_loads_and_lands_live_mujoco():
+    from pathlib import Path
+
+    from apogee.training.realistic_train import find_bundled_checkpoint
+
+    ckpt_dir = find_bundled_checkpoint()
+    assert ckpt_dir is not None, "bundled models/rl_landing_ppo checkpoint missing"
+    assert (ckpt_dir / "model.zip").exists()
+    assert (ckpt_dir / "vecnormalize.pkl").exists()
+    assert (ckpt_dir / "manifest.json").exists()
+    assert (ckpt_dir / "benchmark.json").exists()
+
+    total_bytes = sum(p.stat().st_size for p in ckpt_dir.rglob("*") if p.is_file())
+    assert total_bytes < 512_000, f"bundled checkpoint too large: {total_bytes} bytes"
+
+    policy = load_realistic_policy(ckpt_dir)
+    assert policy.mode == "direct"
+    assert policy._autopilot is None
+
+    bench = json.loads((ckpt_dir / "benchmark.json").read_text(encoding="utf-8"))
+    assert bench["results"]["rl"]["landing_rate"] >= 0.85
+
+    report = evaluate_policy_on_env(
+        lambda: gym.make(REALISTIC_ENV_ID, max_seconds=45.0),
+        policy,
+        policy_reset=policy.reset,
+        seeds=[6100, 6101, 6102, 6103, 6104],
+        wind_speed_mps=4.5,
+        turbulence=0.25,
+    )
+    assert report["episodes_count"] == 5
+    assert report["landing_rate"] >= 0.80
+    assert Path(ckpt_dir).name == "rl_landing_ppo"

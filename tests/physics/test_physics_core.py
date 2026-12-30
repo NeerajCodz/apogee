@@ -247,6 +247,15 @@ def test_mujoco_dynamic_mass_com_inertia_update_affects_dynamics() -> None:
     assert wy_empty == pytest.approx(expected_wy_empty, rel=1e-6)
     assert abs(wy_empty - wy_full) > 0.05
 
+    # Verify sync_mujoco_mass_properties never clobbers live qpos/qvel/time
+    data.qpos[:3] = [3.5, -2.1, 27.4]
+    data.qvel[:3] = [1.2, -0.8, -9.5]
+    data.time = 4.25
+    sync_mujoco_mass_properties(model, data, body_id, empty)
+    np.testing.assert_allclose(data.qpos[:3], [3.5, -2.1, 27.4])
+    np.testing.assert_allclose(data.qvel[:3], [1.2, -0.8, -9.5])
+    assert data.time == pytest.approx(4.25)
+
 
 def test_planetary_gravity_atmosphere_and_seeded_wind() -> None:
     assert set(PLANETS) == {"earth", "mars", "moon"}

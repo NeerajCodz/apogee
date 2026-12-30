@@ -137,12 +137,18 @@ def sync_mujoco_mass_properties(
     data: mujoco.MjData,
     body_id: int,
     props: MassProperties,
+    *,
+    scratch_data: mujoco.MjData | None = None,
 ) -> None:
     """Update MuJoCo body mass, CoM (`body_ipos`), and principal inertia in-place.
 
     Requires the target body to be compiled with a non-zero initial ``<inertial pos>``
     (i.e. ``body_simple == 0``) so MuJoCo allocates the full coupled 6x6 mass matrix,
     then calls ``mujoco.mj_setConst`` so all derived inertial constants update.
+
+    Because ``mujoco.mj_setConst`` resets ``qpos`` to ``qpos0`` on the ``MjData``
+    passed to it, pass a dedicated ``scratch_data`` (fastest) or let this helper
+    save and restore the live ``data`` state automatically.
     """
     if int(model.body_simple[body_id]) != 0:
         raise ValueError(
@@ -153,4 +159,19 @@ def sync_mujoco_mass_properties(
     model.body_mass[body_id] = props.total_mass_kg
     model.body_ipos[body_id] = props.com_body_m
     model.body_inertia[body_id] = props.inertia_diag_kgm2
+    if scratch_data is not None:
+        mujoco.mj_setConst(model, scratch_data)
+        return
+    saved_qpos = data.qpos.copy()
+    saved_qvel = data.qvel.copy()
+    saved_warm = data.qacc_warmstart.copy()
+    saved_xfrc = data.xfrc_applied.copy()
+    saved_qfrc = data.qfrc_applied.copy()
+    saved_time = float(data.time)
     mujoco.mj_setConst(model, data)
+    data.qpos[:] = saved_qpos
+    data.qvel[:] = saved_qvel
+    data.qacc_warmstart[:] = saved_warm
+    data.xfrc_applied[:] = saved_xfrc
+    data.qfrc_applied[:] = saved_qfrc
+    data.time = saved_time

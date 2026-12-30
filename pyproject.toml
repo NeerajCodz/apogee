@@ -15,7 +15,13 @@ train = ["stable-baselines3", "torch", "tensorboard"]
 dev = ["pytest", "pytest-cov", "ruff"]
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = [
+  "src",
+  "packages/material",
+  "packages/physics",
+  "packages/aerodynamics",
+  "packages/control",
+]
 
 [tool.setuptools.package-data]
 apogee = ["assets/*.xml"]

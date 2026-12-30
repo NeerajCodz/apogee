@@ -331,6 +331,7 @@ async function boot() {
     backendBadge: document.getElementById('backend-badge'),
     backendLabel: document.getElementById('backend-label'),
     algo: document.getElementById('rl-algo'),
+    scenario: document.getElementById('rl-scenario'),
     planet: document.getElementById('rl-planet'),
     material: document.getElementById('rl-material'),
     slWind: document.getElementById('sl-wind'),
@@ -343,6 +344,7 @@ async function boot() {
     inpEvalSeeds: document.getElementById('inp-eval-seeds'),
     btnTrain: document.getElementById('btn-train'),
     btnBench: document.getElementById('btn-bench'),
+    btnOpenArena: document.getElementById('btn-open-arena'),
     trainStatusChip: document.getElementById('train-status-chip'),
     progPct: document.getElementById('prog-pct'),
     progFill: document.getElementById('prog-fill'),
@@ -400,6 +402,16 @@ async function boot() {
   el.slTurb.addEventListener('input', () => { el.outTurb.textContent = `${el.slTurb.value}%`; });
   el.slSteps.addEventListener('input', () => { el.outSteps.textContent = Number(el.slSteps.value).toLocaleString(); });
   el.algo.addEventListener('change', () => { el.rlAlgoTag.textContent = el.algo.value; });
+  el.scenario?.addEventListener('change', () => {
+    const s = el.scenario.value;
+    if (s === 'mars' || s === 'moon') el.planet.value = s;
+    else el.planet.value = 'earth';
+    if (s === 'moon') { el.slWind.value = '0'; el.outWind.textContent = '0 m/s'; }
+  });
+  el.btnOpenArena?.addEventListener('click', () => {
+    const entry = APP_CATALOG.find((a) => a.id === 'fleet-arena');
+    window.location.href = entry ? resolveAppHref(entry) : '/fleet-arena/';
+  });
 
   function selectEpisode(idx) {
     if (idx < 0 || idx >= episodes.length) return;
@@ -483,6 +495,7 @@ async function boot() {
             algorithm,
             total_timesteps: totalTimesteps,
             seed,
+            scenario: el.scenario?.value ?? 'windy',
             preset: planet,
             planet,
             wind_speed_mps: maxWind,

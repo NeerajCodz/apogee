@@ -170,6 +170,7 @@ async function boot() {
     btnResetRig: document.getElementById('btn-reset-rig'),
     material: document.getElementById('wt-material'),
     planet: document.getElementById('wt-planet'),
+    cluster: document.getElementById('wt-cluster'),
     slProp: document.getElementById('sl-prop'),
     slAoa: document.getElementById('sl-aoa'),
     slSpeed: document.getElementById('sl-speed'),
@@ -203,6 +204,8 @@ async function boot() {
     rCom: document.getElementById('r-com'),
     rCop: document.getElementById('r-cop'),
     rIyy: document.getElementById('r-iyy'),
+    rHeat: document.getElementById('r-heat'),
+    rStress: document.getElementById('r-stress'),
     svgPolar: document.getElementById('svg-polar'),
     svgStability: document.getElementById('svg-stability'),
   };
@@ -277,6 +280,7 @@ async function boot() {
     return {
       material_preset: el.material.value,
       planet: el.planet.value,
+      engine_cluster: Number(el.cluster?.value ?? 1),
       propellant_fraction: parseFloat(el.slProp.value) / 100,
       aoa_deg: parseFloat(el.slAoa.value),
       airspeed_mps: parseFloat(el.slSpeed.value),
@@ -313,11 +317,24 @@ async function boot() {
     el.rCop.textContent = `${res.cop_z_m >= 0 ? '+' : ''}${res.cop_z_m.toFixed(2)} m`;
     el.rIyy.textContent = `${Math.round(res.inertia_diag_kgm2?.[0] ?? 0).toLocaleString()} kg·m²`;
 
+    // Sutton-Graves convective aero-heating estimate (kW/m^2) and bending stress vs material yield strength
+    const sgK = params.planet === 'mars' ? 1.898e-4 : 1.7415e-4;
+    const heatFluxWm2 = res.heat_flux_wm2 ?? (sgK * Math.sqrt(Math.max(0, res.air_density_kgm3) / 0.6) * Math.pow(params.airspeed_mps, 3));
+    if (el.rHeat) el.rHeat.textContent = `${(heatFluxWm2 / 1000).toFixed(2)} kW/m²`;
+
+    const bendMomentNm = Math.abs(res.pitching_moment_nm ?? 0);
+    const wallT = spec.wall_thickness_m ?? 0.0055;
+    const sectionMod = Math.PI * 0.6 * 0.6 * wallT;
+    const sigmaMpa = (bendMomentNm / Math.max(1e-5, sectionMod)) / 1e6;
+    const stressRatio = res.stress_ratio ?? (sigmaMpa / Math.max(1, mech.yieldMpa));
+    if (el.rStress) el.rStress.textContent = `${(stressRatio * 100).toFixed(1)}% σ_y`;
+
     // Tilt booster by AoA relative to upward retro-descent wind tunnel flow
     const aoaRad = THREE.MathUtils.degToRad(params.aoa_deg);
     const finRad = THREE.MathUtils.degToRad(params.grid_fin_deg);
     boosterMount.rotation.z = -aoaRad;
     rocket.setMaterialPreset(params.material_preset);
+    rocket.setEngineCluster?.(params.engine_cluster);
     rocket.setTankLevels(params.propellant_fraction, params.propellant_fraction);
     rocket.setGridFinDeflection(finRad, 0, 0);
 
@@ -380,7 +397,7 @@ async function boot() {
     }
   }
 
-  [el.material, el.planet, el.slProp, el.slAoa, el.slSpeed, el.slAlt, el.slFin].forEach((ctrl) => {
+  [el.material, el.planet, el.cluster, el.slProp, el.slAoa, el.slSpeed, el.slAlt, el.slFin].filter(Boolean).forEach((ctrl) => {
     ctrl.addEventListener('input', recompute);
     ctrl.addEventListener('change', recompute);
   });

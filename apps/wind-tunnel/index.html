@@ -31,9 +31,11 @@
     </div>
 
     <nav class="app-switcher" aria-label="APOGEE Applications">
-      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Simulator</a>
-      <a class="nav-pill active" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel Lab</a>
-      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Training Lab</a>
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Sim</a>
+      <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Mission Planner</a>
+      <a class="nav-pill active" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
       <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
     </nav>
 
@@ -70,6 +72,15 @@
             <option value="earth" selected>Earth ISA Standard</option>
             <option value="mars">Mars CO₂ Thin Atmosphere</option>
             <option value="moon">Lunar Vacuum (ρ = 0)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="wt-cluster">Engine Cluster Configuration</label>
+          <select id="wt-cluster">
+            <option value="1" selected>1 Engine (Single Center)</option>
+            <option value="3">3 Engine Cluster</option>
+            <option value="9">9 Engine Octaweb</option>
           </select>
         </div>
 
@@ -178,6 +189,8 @@
           <div class="cell"><span>CoM HEIGHT</span><b id="r-com">0.00 m</b></div>
           <div class="cell"><span>CoP HEIGHT</span><b id="r-cop">0.00 m</b></div>
           <div class="cell"><span>INERTIA I_yy</span><b id="r-iyy">0 kg·m²</b></div>
+          <div class="cell"><span>AERO HEATING</span><b id="r-heat">0.0 kW/m²</b></div>
+          <div class="cell"><span>STRESS RATIO</span><b id="r-stress">0.0% σ_y</b></div>
         </div>
       </div>
 

@@ -31,9 +31,11 @@
     </div>
 
     <nav class="app-switcher" aria-label="APOGEE Applications">
-      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Simulator</a>
-      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel Lab</a>
-      <a class="nav-pill active" data-app="rl-lab" href="/rl-lab/">RL Training Lab</a>
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Sim</a>
+      <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Mission Planner</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill active" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
       <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
     </nav>
 
@@ -60,6 +62,17 @@
             <option value="PPO" selected>PPO · Proximal Policy Optimization</option>
             <option value="SAC">SAC · Soft Actor-Critic</option>
             <option value="TD3">TD3 · Twin Delayed DDPG</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="rl-scenario">Phase 2 Training Scenario</label>
+          <select id="rl-scenario">
+            <option value="windy" selected>Earth Windy Pad (Standard DR)</option>
+            <option value="droneship">Offshore Drone Ship (ASDS Swell)</option>
+            <option value="engine_out">Mid-Flight Engine-Out Recovery</option>
+            <option value="mars">Mars Thin-Atmosphere EDL</option>
+            <option value="moon">Lunar Vacuum Powered Descent</option>
           </select>
         </div>
 
@@ -110,6 +123,7 @@
         <div class="action-stack">
           <button id="btn-train" class="btn-primary">Start RL Training</button>
           <button id="btn-bench" class="btn-secondary">Run Autopilot vs RL Benchmark</button>
+          <button id="btn-open-arena" class="btn-secondary" title="Race RL vs G-FOLD vs Autopilot side-by-side in 3D">Open 3D Fleet Arena →</button>
         </div>
       </div>
 

@@ -93,6 +93,102 @@ def symmetric_quad_rod_inertia(
 
 
 @dataclass(frozen=True)
+class EngineClusterPreset:
+    """Multi-engine aft cluster geometry and nozzle expansion parameters."""
+
+    key: str
+    name: str
+    num_engines: int
+    positions_xy_m: tuple[tuple[float, float], ...]
+    nozzle_expansion_ratio: float
+    chamber_pressure_pa: float
+    description: str = ""
+
+
+def _ring_positions(
+    count: int, radius_m: float, *, include_center: bool
+) -> tuple[tuple[float, float], ...]:
+    pts: list[tuple[float, float]] = []
+    if include_center:
+        pts.append((0.0, 0.0))
+    ring_n = count - (1 if include_center else 0)
+    for idx in range(ring_n):
+        angle = 2.0 * math.pi * idx / ring_n
+        x = radius_m * math.cos(angle)
+        y = radius_m * math.sin(angle)
+        pts.append((0.0 if abs(x) < 1e-12 else x, 0.0 if abs(y) < 1e-12 else y))
+    return tuple(pts)
+
+
+ENGINE_CLUSTER_PRESETS: dict[str, EngineClusterPreset] = {
+    "1_engine": EngineClusterPreset(
+        key="1_engine",
+        name="Single Center Engine",
+        num_engines=1,
+        positions_xy_m=((0.0, 0.0),),
+        nozzle_expansion_ratio=16.0,
+        chamber_pressure_pa=9_700_000.0,
+        description="Single center-mounted regenerative gimballed engine.",
+    ),
+    "3_engine": EngineClusterPreset(
+        key="3_engine",
+        name="3-Engine Tri-Cluster",
+        num_engines=3,
+        positions_xy_m=_ring_positions(3, 0.30, include_center=False),
+        nozzle_expansion_ratio=16.0,
+        chamber_pressure_pa=9_700_000.0,
+        description="Three-engine triangular landing/reentry cluster.",
+    ),
+    "9_engine_octaweb": EngineClusterPreset(
+        key="9_engine_octaweb",
+        name="9-Engine Octaweb",
+        num_engines=9,
+        positions_xy_m=_ring_positions(9, 0.42, include_center=True),
+        nozzle_expansion_ratio=16.0,
+        chamber_pressure_pa=9_700_000.0,
+        description="Center engine surrounded by an 8-engine Octaweb thrust ring.",
+    ),
+}
+
+_CLUSTER_COUNT_MAP: dict[int, str] = {
+    1: "1_engine",
+    3: "3_engine",
+    9: "9_engine_octaweb",
+}
+
+
+def get_engine_cluster_preset(cluster: str | int) -> EngineClusterPreset:
+    """Resolve an engine cluster preset by string key or integer engine count (1, 3, 9)."""
+    if isinstance(cluster, int) and not isinstance(cluster, bool):
+        if cluster in _CLUSTER_COUNT_MAP:
+            return ENGINE_CLUSTER_PRESETS[_CLUSTER_COUNT_MAP[cluster]]
+        raise ValueError(
+            f"unknown engine count {cluster!r}; expected one of {sorted(_CLUSTER_COUNT_MAP)}"
+        )
+    if isinstance(cluster, str) and cluster in ENGINE_CLUSTER_PRESETS:
+        return ENGINE_CLUSTER_PRESETS[cluster]
+    raise ValueError(
+        f"unknown engine cluster {cluster!r}; expected one of {sorted(ENGINE_CLUSTER_PRESETS)} or 1/3/9"
+    )
+
+
+def list_engine_cluster_presets() -> list[dict[str, object]]:
+    """Return API/UI-friendly metadata for selectable multi-engine cluster presets."""
+    return [
+        {
+            "key": preset.key,
+            "name": preset.name,
+            "num_engines": preset.num_engines,
+            "positions_xy_m": [[x, y] for x, y in preset.positions_xy_m],
+            "nozzle_expansion_ratio": preset.nozzle_expansion_ratio,
+            "chamber_pressure_pa": preset.chamber_pressure_pa,
+            "description": preset.description,
+        }
+        for preset in ENGINE_CLUSTER_PRESETS.values()
+    ]
+
+
+@dataclass(frozen=True)
 class StructuralComponent:
     """A rigid dry structural component in rocket body coordinates (+Z up)."""
 
@@ -158,6 +254,7 @@ class VehicleSpec:
     rcs_roll_torque_nm: float
     grid_fin_z_m: float
     grid_fin_area_m2: float
+    engine_cluster: str = "1_engine"
 
     @property
     def dry_mass_kg(self) -> float:
@@ -178,11 +275,13 @@ class VehicleSpec:
     def to_metadata(self) -> dict[str, object]:
         """Serialize vehicle geometry and material summary for telemetry v2 / API."""
         hull_mat = get_material(self.material_preset)
+        cluster_preset = get_engine_cluster_preset(self.engine_cluster)
         return {
             "name": self.name,
             "material_preset": self.material_preset,
             "material_name": hull_mat.name,
             "hull_density_kg_m3": hull_mat.density_kg_m3,
+            "hull_yield_strength_mpa": hull_mat.yield_strength_mpa,
             "hull_length_m": self.hull_length_m,
             "hull_radius_m": self.hull_radius_m,
             "nozzle_z_m": self.nozzle_z_m,
@@ -198,6 +297,8 @@ class VehicleSpec:
             "isp_vac_s": self.isp_vac_s,
             "lox_tank_z_m": [self.lox_tank.z_bottom_m, self.lox_tank.z_top_m],
             "rp1_tank_z_m": [self.rp1_tank.z_bottom_m, self.rp1_tank.z_top_m],
+            "engine_cluster": cluster_preset.key,
+            "num_engines": cluster_preset.num_engines,
         }
 
 
@@ -208,12 +309,14 @@ def build_vehicle_spec(
     max_thrust_n: float | None = None,
     min_throttle: float = 0.2,
     of_mixture_ratio: float = 2.56,
+    engine_cluster: str | int = "1_engine",
 ) -> VehicleSpec:
     """Build the APOGEE Mk-II reusable booster for a chosen structural hull material."""
     if material_preset not in HULL_MATERIAL_PRESETS:
         raise ValueError(
             f"material_preset must be one of {HULL_MATERIAL_PRESETS}, got {material_preset!r}"
         )
+    cluster_preset = get_engine_cluster_preset(engine_cluster)
     if max_propellant_kg <= 0.0:
         raise ValueError("max_propellant_kg must be positive")
     if not 0.0 <= min_throttle < 1.0:
@@ -452,6 +555,7 @@ def build_vehicle_spec(
         rcs_roll_torque_nm=1200.0,
         grid_fin_z_m=4.8,
         grid_fin_area_m2=0.80,
+        engine_cluster=cluster_preset.key,
     )
 
 

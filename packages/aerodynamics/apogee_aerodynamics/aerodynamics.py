@@ -10,6 +10,41 @@ from apogee_material import VehicleSpec
 
 from .atmosphere import AtmosphereState
 
+SUTTON_GRAVES_K_EARTH = 1.7415e-4
+SUTTON_GRAVES_K_MARS = 1.898e-4
+
+
+def sutton_graves_heat_flux(
+    density_kgm3: float,
+    speed_mps: float,
+    nose_radius_m: float,
+    *,
+    k_sg: float = SUTTON_GRAVES_K_EARTH,
+) -> float:
+    """Sutton-Graves stagnation-point convective heating rate q_dot = k * sqrt(rho / R_n) * v^3 (W/m^2)."""
+    rho = max(0.0, float(density_kgm3))
+    v = max(0.0, float(speed_mps))
+    r_n = float(nose_radius_m)
+    k = max(0.0, float(k_sg))
+    if rho <= 0.0 or v <= 0.0 or k <= 0.0:
+        return 0.0
+    if r_n <= 0.0 or not math.isfinite(r_n):
+        raise ValueError("nose_radius_m must be positive and finite")
+    return k * math.sqrt(rho / r_n) * (v**3)
+
+
+def mach_drag_factor(mach: float) -> float:
+    """Mach-dependent wave drag multiplier (1.0 subsonic, transonic peak near M=1.05, supersonic plateau)."""
+    m = max(0.0, float(mach))
+    if m <= 0.6:
+        return 1.0
+    if m <= 1.05:
+        # Smooth transonic drag divergence rising from 1.0 at M=0.6 to 1.85 at M=1.05.
+        u = (m - 0.6) / 0.45
+        return 1.0 + 0.85 * (u * u * (3.0 - 2.0 * u))
+    # Supersonic decay from transonic peak toward realistic bluff-body supersonic wave drag (~1.25).
+    return 1.25 + 0.60 / (1.0 + ((m - 1.05) / 0.35) ** 2)
+
 
 def ground_effect_factor(
     altitude_agl_m: float,
@@ -35,6 +70,7 @@ class AeroOutput:
     angle_of_attack_rad: float
     mach: float
     relative_vel_world_mps: np.ndarray
+    heat_flux_w_m2: float = 0.0
 
 
 class AerodynamicsModel:
@@ -74,6 +110,7 @@ class AerodynamicsModel:
         atmo: AtmosphereState,
         com_body_m: np.ndarray,
         leg_deploy: float = 0.0,
+        sutton_graves_k: float = SUTTON_GRAVES_K_EARTH,
     ) -> AeroOutput:
         """Compute aerodynamic force (world) and torque about live CoM (body)."""
         v_rel_world = np.asarray(vel_world_mps, dtype=np.float64) - np.asarray(
@@ -97,10 +134,12 @@ class AerodynamicsModel:
                 angle_of_attack_rad=0.0,
                 mach=0.0,
                 relative_vel_world_mps=v_rel_world,
+                heat_flux_w_m2=0.0,
             )
 
-        wave_drag = (
-            1.0 + 0.35 * math.exp(-(((mach - 1.0) / 0.22) ** 2)) if mach > 0.5 else 1.0
+        wave_drag = mach_drag_factor(mach)
+        heat_flux = sutton_graves_heat_flux(
+            rho, speed, self.spec.hull_radius_m, k_sg=sutton_graves_k
         )
 
         if speed > 1e-6:
@@ -195,4 +234,5 @@ class AerodynamicsModel:
             angle_of_attack_rad=alpha,
             mach=mach,
             relative_vel_world_mps=v_rel_world,
+            heat_flux_w_m2=heat_flux,
         )

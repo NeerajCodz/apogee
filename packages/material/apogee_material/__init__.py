@@ -8,6 +8,8 @@ from .materials import (
     list_hull_presets,
 )
 from .vehicle import (
+    ENGINE_CLUSTER_PRESETS,
+    EngineClusterPreset,
     StructuralComponent,
     TankSpec,
     VehicleSpec,
@@ -15,7 +17,9 @@ from .vehicle import (
     compute_dry_mass_summary,
     default_vehicle_spec,
     frustum_shell_inertia,
+    get_engine_cluster_preset,
     hollow_cylinder_inertia,
+    list_engine_cluster_presets,
     solid_cylinder_inertia,
     symmetric_quad_inertia,
     symmetric_quad_rod_inertia,
@@ -23,8 +27,10 @@ from .vehicle import (
 )
 
 __all__ = [
+    "ENGINE_CLUSTER_PRESETS",
     "HULL_MATERIAL_PRESETS",
     "MATERIALS",
+    "EngineClusterPreset",
     "MaterialSpec",
     "StructuralComponent",
     "TankSpec",
@@ -33,8 +39,10 @@ __all__ = [
     "compute_dry_mass_summary",
     "default_vehicle_spec",
     "frustum_shell_inertia",
+    "get_engine_cluster_preset",
     "get_material",
     "hollow_cylinder_inertia",
+    "list_engine_cluster_presets",
     "list_hull_presets",
     "solid_cylinder_inertia",
     "symmetric_quad_inertia",

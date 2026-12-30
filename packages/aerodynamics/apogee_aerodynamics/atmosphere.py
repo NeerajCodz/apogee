@@ -23,6 +23,7 @@ class PlanetSpec:
     lapse_rate_k_per_m: float
     gas_constant_j_kg_k: float
     gamma: float
+    sutton_graves_k: float = 1.7415e-4
 
 
 PLANETS: dict[str, PlanetSpec] = {
@@ -38,6 +39,7 @@ PLANETS: dict[str, PlanetSpec] = {
         lapse_rate_k_per_m=0.0065,
         gas_constant_j_kg_k=287.05,
         gamma=1.40,
+        sutton_graves_k=1.7415e-4,
     ),
     "mars": PlanetSpec(
         key="mars",
@@ -51,6 +53,7 @@ PLANETS: dict[str, PlanetSpec] = {
         lapse_rate_k_per_m=0.0022,
         gas_constant_j_kg_k=188.92,
         gamma=1.29,
+        sutton_graves_k=1.898e-4,
     ),
     "moon": PlanetSpec(
         key="moon",
@@ -64,6 +67,7 @@ PLANETS: dict[str, PlanetSpec] = {
         lapse_rate_k_per_m=0.0,
         gas_constant_j_kg_k=287.05,
         gamma=1.40,
+        sutton_graves_k=0.0,
     ),
 }
 
@@ -184,6 +188,8 @@ class WindModel:
         self.shear_exponent = float(shear_exponent)
         self._rng = np.random.default_rng(seed)
         self._gust_mps = np.zeros(3, dtype=np.float64)
+        self._impulse_gust_mps = np.zeros(3, dtype=np.float64)
+        self._impulse_tau_s = float(correlation_time_s)
 
     def reset(
         self,
@@ -204,25 +210,53 @@ class WindModel:
             self.turbulence_intensity = float(turbulence_intensity)
         self._rng = np.random.default_rng(seed)
         self._gust_mps = np.zeros(3, dtype=np.float64)
+        self._impulse_gust_mps = np.zeros(3, dtype=np.float64)
+        self._impulse_tau_s = self.correlation_time_s
+
+    def inject_gust(
+        self,
+        gust_world_mps: tuple[float, float, float] | np.ndarray,
+        *,
+        decay_time_s: float | None = None,
+    ) -> np.ndarray:
+        """Inject an instantaneous 3D wind gust impulse (world frame) that decays smoothly."""
+        vec = np.asarray(gust_world_mps, dtype=np.float64)
+        if vec.shape != (3,) or not np.isfinite(vec).all():
+            raise ValueError("gust_world_mps must be a finite 3-vector")
+        if decay_time_s is not None:
+            tau = float(decay_time_s)
+            if not math.isfinite(tau) or tau <= 0.0:
+                raise ValueError("decay_time_s must be positive and finite")
+            self._impulse_tau_s = tau
+        self._impulse_gust_mps = self._impulse_gust_mps + vec
+        return self._impulse_gust_mps.copy()
 
     def step(self, dt_s: float) -> np.ndarray:
-        """Advance the 3D Ornstein-Uhlenbeck turbulence gust state by ``dt_s``."""
-        if dt_s <= 0.0 or self.turbulence_intensity <= 0.0:
-            return self._gust_mps.copy()
-        phi = math.exp(-dt_s / self.correlation_time_s)
-        sigma = self.turbulence_intensity * math.sqrt(max(0.0, 1.0 - phi * phi))
-        noise = self._rng.normal(0.0, 1.0, size=3)
-        noise[2] *= 0.5
-        self._gust_mps = phi * self._gust_mps + sigma * noise
-        return self._gust_mps.copy()
+        """Advance the 3D Ornstein-Uhlenbeck turbulence and gust impulse state by ``dt_s``."""
+        if dt_s <= 0.0:
+            return (self._gust_mps + self._impulse_gust_mps).copy()
+        if self.turbulence_intensity > 0.0:
+            phi = math.exp(-dt_s / self.correlation_time_s)
+            sigma = self.turbulence_intensity * math.sqrt(max(0.0, 1.0 - phi * phi))
+            noise = self._rng.normal(0.0, 1.0, size=3)
+            noise[2] *= 0.5
+            self._gust_mps = phi * self._gust_mps + sigma * noise
+        if np.any(self._impulse_gust_mps):
+            decay = math.exp(-dt_s / max(1e-6, self._impulse_tau_s))
+            self._impulse_gust_mps = self._impulse_gust_mps * decay
+            if float(np.linalg.norm(self._impulse_gust_mps)) < 1e-6:
+                self._impulse_gust_mps[:] = 0.0
+        return (self._gust_mps + self._impulse_gust_mps).copy()
 
     def wind_at(self, altitude_m: float) -> np.ndarray:
         """Return instantaneous 3D wind vector (m/s, world frame) at ``altitude_m``."""
         h = max(0.5, float(altitude_m))
         shear = (h / self.reference_altitude_m) ** self.shear_exponent
         shear = min(max(shear, 0.25), 1.80)
-        return self.mean_wind_world_mps * shear + self._gust_mps
+        return (
+            self.mean_wind_world_mps * shear + self._gust_mps + self._impulse_gust_mps
+        )
 
     @property
     def gust_mps(self) -> np.ndarray:
-        return self._gust_mps.copy()
+        return (self._gust_mps + self._impulse_gust_mps).copy()

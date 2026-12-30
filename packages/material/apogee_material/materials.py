@@ -15,6 +15,9 @@ class MaterialSpec:
     density_kg_m3: float
     yield_strength_mpa: float | None = None
     max_temp_k: float | None = None
+    thermal_conductivity_w_mk: float | None = None
+    specific_heat_j_kg_k: float | None = None
+    emissivity: float | None = None
     description: str = ""
 
 
@@ -26,6 +29,9 @@ MATERIALS: dict[str, MaterialSpec] = {
         density_kg_m3=2710.0,
         yield_strength_mpa=520.0,
         max_temp_k=450.0,
+        thermal_conductivity_w_mk=85.0,
+        specific_heat_j_kg_k=900.0,
+        emissivity=0.35,
         description="Aerospace aluminum-lithium alloy used in cryogenic booster tanks.",
     ),
     "steel_304l": MaterialSpec(
@@ -35,6 +41,9 @@ MATERIALS: dict[str, MaterialSpec] = {
         density_kg_m3=8000.0,
         yield_strength_mpa=290.0,
         max_temp_k=1100.0,
+        thermal_conductivity_w_mk=16.2,
+        specific_heat_j_kg_k=500.0,
+        emissivity=0.45,
         description="Cryogenic austenitic stainless steel with high thermal tolerance.",
     ),
     "carbon_composite": MaterialSpec(
@@ -44,6 +53,9 @@ MATERIALS: dict[str, MaterialSpec] = {
         density_kg_m3=1600.0,
         yield_strength_mpa=600.0,
         max_temp_k=420.0,
+        thermal_conductivity_w_mk=7.0,
+        specific_heat_j_kg_k=1050.0,
+        emissivity=0.85,
         description="High-stiffness carbon-fiber-reinforced polymer airframe composite.",
     ),
     "inconel_718": MaterialSpec(
@@ -53,6 +65,9 @@ MATERIALS: dict[str, MaterialSpec] = {
         density_kg_m3=8190.0,
         yield_strength_mpa=1035.0,
         max_temp_k=1250.0,
+        thermal_conductivity_w_mk=11.4,
+        specific_heat_j_kg_k=435.0,
+        emissivity=0.72,
         description="Nickel-chromium superalloy for regenerative engine bells.",
     ),
     "ti_6al_4v": MaterialSpec(
@@ -62,6 +77,9 @@ MATERIALS: dict[str, MaterialSpec] = {
         density_kg_m3=4430.0,
         yield_strength_mpa=880.0,
         max_temp_k=870.0,
+        thermal_conductivity_w_mk=6.7,
+        specific_heat_j_kg_k=526.0,
+        emissivity=0.55,
         description="High-temperature titanium alloy for grid fins and octaweb structure.",
     ),
     "lox": MaterialSpec(
@@ -69,6 +87,8 @@ MATERIALS: dict[str, MaterialSpec] = {
         name="Liquid Oxygen (LOX)",
         category="propellant",
         density_kg_m3=1141.0,
+        thermal_conductivity_w_mk=0.15,
+        specific_heat_j_kg_k=1700.0,
         description="Cryogenic liquid oxygen oxidizer at ~90 K.",
     ),
     "rp1": MaterialSpec(
@@ -76,6 +96,8 @@ MATERIALS: dict[str, MaterialSpec] = {
         name="RP-1 Kerosene",
         category="propellant",
         density_kg_m3=810.0,
+        thermal_conductivity_w_mk=0.12,
+        specific_heat_j_kg_k=2010.0,
         description="Refined rocket-grade kerosene fuel at ~293 K.",
     ),
     "ch4": MaterialSpec(
@@ -83,6 +105,8 @@ MATERIALS: dict[str, MaterialSpec] = {
         name="Liquid Methane (LCH4)",
         category="propellant",
         density_kg_m3=422.0,
+        thermal_conductivity_w_mk=0.19,
+        specific_heat_j_kg_k=3480.0,
         description="Cryogenic liquid methane fuel at ~111 K.",
     ),
 }
@@ -115,6 +139,9 @@ def list_hull_presets() -> list[dict[str, object]]:
                 "density_kg_m3": mat.density_kg_m3,
                 "yield_strength_mpa": mat.yield_strength_mpa,
                 "max_temp_k": mat.max_temp_k,
+                "thermal_conductivity_w_mk": mat.thermal_conductivity_w_mk,
+                "specific_heat_j_kg_k": mat.specific_heat_j_kg_k,
+                "emissivity": mat.emissivity,
                 "description": mat.description,
             }
         )

@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apogee-propulsion"
+version = "0.1.0"
+description = "Multi-engine cluster dynamics, propellant slosh, and aero-thermal/structural load models for APOGEE"
+requires-python = ">=3.12,<3.13"
+dependencies = ["numpy"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["apogee_propulsion*"]

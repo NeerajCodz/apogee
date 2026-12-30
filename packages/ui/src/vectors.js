@@ -1,16 +1,20 @@
 import {
+  AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
+  DoubleSide,
   DynamicDrawUsage,
   Group,
   Line,
   LineBasicMaterial,
+  LineDashedMaterial,
   Mesh,
   MeshBasicMaterial,
   OctahedronGeometry,
+  RingGeometry,
   SphereGeometry,
   TorusGeometry,
   Vector3
@@ -141,10 +145,114 @@ export function createPhysicsOverlay(scene) {
   trajectoryLine.frustumCulled = false;
   root.add(trajectoryLine);
 
+  // Predicted G-FOLD Optimal Trajectory (glowing dashed path + waypoint beads)
+  const predictedGroup = new Group();
+  predictedGroup.name = 'predicted_trajectory_group';
+  predictedGroup.visible = false;
+  root.add(predictedGroup);
+
+  const predictedGeo = new BufferGeometry();
+  const predictedMat = new LineDashedMaterial({
+    color: 0xffb838,
+    dashSize: 2.2,
+    gapSize: 1.15,
+    transparent: true,
+    opacity: 0.94
+  });
+  const predictedLine = new Line(predictedGeo, predictedMat);
+  predictedLine.name = 'predicted_trajectory_line';
+  predictedLine.frustumCulled = false;
+  predictedLine.renderOrder = 14;
+  predictedGroup.add(predictedLine);
+
+  const predictedWaypoints = new Group();
+  predictedWaypoints.name = 'predicted_trajectory_waypoints';
+  predictedGroup.add(predictedWaypoints);
+  const waypointGeo = new SphereGeometry(0.32, 10, 8);
+  const waypointMat = new MeshBasicMaterial({
+    color: 0xffe29a,
+    transparent: true,
+    opacity: 0.85,
+    blending: AdditiveBlending,
+    depthWrite: false
+  });
+
+  // Translucent Landing Approach Glide-Slope Corridor Cone
+  const glideSlopeGroup = new Group();
+  glideSlopeGroup.name = 'glide_slope_corridor';
+  glideSlopeGroup.visible = false;
+  root.add(glideSlopeGroup);
+
+  let glideRadius = 38;
+  let glideHeight = 95;
+  const glideConeMat = new MeshBasicMaterial({
+    color: 0x3fd8f4,
+    transparent: true,
+    opacity: 0.085,
+    side: DoubleSide,
+    depthWrite: false,
+    blending: AdditiveBlending
+  });
+  const glideWireMat = new LineBasicMaterial({
+    color: 0x3fd8f4,
+    transparent: true,
+    opacity: 0.34
+  });
+
+  function rebuildGlideSlope(radius, height) {
+    while (glideSlopeGroup.children.length > 0) {
+      const child = glideSlopeGroup.children[0];
+      glideSlopeGroup.remove(child);
+      child.geometry?.dispose?.();
+    }
+    glideRadius = Math.max(2, radius);
+    glideHeight = Math.max(5, height);
+
+    // Inverted open cone: apex at pad (y = 0), widening up to (glideRadius) at y = glideHeight
+    const coneGeo = new CylinderGeometry(glideRadius, 0.35, glideHeight, 36, 1, true);
+    const coneMesh = new Mesh(coneGeo, glideConeMat);
+    coneMesh.position.y = glideHeight * 0.5;
+    coneMesh.renderOrder = 8;
+    glideSlopeGroup.add(coneMesh);
+
+    // Horizontal elevation reference rings
+    for (const frac of [0.25, 0.5, 0.75, 1.0]) {
+      const r = 0.35 + (glideRadius - 0.35) * frac;
+      const ringGeo = new RingGeometry(Math.max(0.1, r - 0.14), r + 0.14, 48);
+      const ring = new Mesh(ringGeo, new MeshBasicMaterial({
+        color: frac === 1.0 ? 0x38e0a8 : 0x3fd8f4,
+        transparent: true,
+        opacity: frac === 1.0 ? 0.42 : 0.24,
+        side: DoubleSide,
+        depthWrite: false
+      }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = glideHeight * frac;
+      ring.renderOrder = 9;
+      glideSlopeGroup.add(ring);
+    }
+
+    // 8 diagonal approach corridor rib lines
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const ribGeo = new BufferGeometry().setFromPoints([
+        new Vector3(Math.cos(a) * 0.35, 0.05, Math.sin(a) * 0.35),
+        new Vector3(Math.cos(a) * glideRadius, glideHeight, Math.sin(a) * glideRadius)
+      ]);
+      const rib = new Line(ribGeo, glideWireMat);
+      rib.renderOrder = 9;
+      glideSlopeGroup.add(rib);
+    }
+  }
+  rebuildGlideSlope(glideRadius, glideHeight);
+
   let trailCount = 0;
   let showComCop = false;
   let showForces = false;
   let showTrajectory = true;
+  let showPredicted = true;
+  let hasPredictedPoints = false;
+  let showGlideSlope = false;
   let markerScale = 1.0;
 
   comCopGroup.visible = showComCop;
@@ -175,7 +283,7 @@ export function createPhysicsOverlay(scene) {
     windArrow.group.scale.setScalar(arrowScale);
   }
 
-  function setOptions({ comCop, forces, trajectory } = {}) {
+  function setOptions({ comCop, forces, trajectory, predictedTrajectory, glideSlope } = {}) {
     if (typeof comCop === 'boolean') {
       showComCop = comCop;
       comCopGroup.visible = showComCop;
@@ -188,6 +296,76 @@ export function createPhysicsOverlay(scene) {
       showTrajectory = trajectory;
       trajectoryLine.visible = showTrajectory && trailCount > 1;
     }
+    if (typeof predictedTrajectory === 'boolean') {
+      showPredicted = predictedTrajectory;
+      predictedGroup.visible = showPredicted && hasPredictedPoints;
+    }
+    if (typeof glideSlope === 'boolean') {
+      showGlideSlope = glideSlope;
+      glideSlopeGroup.visible = showGlideSlope;
+    }
+  }
+
+  function setPredictedTrajectory(pointsWorld = [], {
+    coordFrame = 'three',
+    color = 0xffb838,
+    visible = true,
+    showWaypoints = true
+  } = {}) {
+    while (predictedWaypoints.children.length > 0) {
+      predictedWaypoints.remove(predictedWaypoints.children[0]);
+    }
+    if (!Array.isArray(pointsWorld) || pointsWorld.length < 2) {
+      hasPredictedPoints = false;
+      predictedGroup.visible = false;
+      return;
+    }
+
+    const pts = pointsWorld.map(p => {
+      if (p instanceof Vector3) return p.clone();
+      if (Array.isArray(p) && p.length >= 3) {
+        return coordFrame === 'sim'
+          ? new Vector3(p[0], p[2], -p[1])
+          : new Vector3(p[0], p[1], p[2]);
+      }
+      return new Vector3(p.x || 0, p.y || 0, p.z || 0);
+    });
+
+    predictedGeo.setFromPoints(pts);
+    predictedLine.computeLineDistances();
+    predictedMat.color.setHex(color);
+    waypointMat.color.setHex(color);
+
+    if (showWaypoints) {
+      const stride = Math.max(1, Math.floor(pts.length / 8));
+      for (let i = 0; i < pts.length; i += stride) {
+        const bead = new Mesh(waypointGeo, waypointMat);
+        bead.position.copy(pts[i]);
+        bead.scale.setScalar(markerScale);
+        bead.renderOrder = 15;
+        predictedWaypoints.add(bead);
+      }
+    }
+
+    hasPredictedPoints = true;
+    showPredicted = Boolean(visible);
+    predictedGroup.visible = showPredicted;
+  }
+
+  function setGlideSlopeCone(visible = true, radius = 38, height = 95, { padPos = null, color = null } = {}) {
+    if (Math.abs(radius - glideRadius) > 0.25 || Math.abs(height - glideHeight) > 0.25) {
+      rebuildGlideSlope(radius, height);
+    }
+    if (color !== null) {
+      glideConeMat.color.setHex(color);
+      glideWireMat.color.setHex(color);
+    }
+    if (padPos) {
+      if (padPos instanceof Vector3) glideSlopeGroup.position.copy(padPos);
+      else if (Array.isArray(padPos)) glideSlopeGroup.position.set(padPos[0], padPos[2], -padPos[1]);
+    }
+    showGlideSlope = Boolean(visible);
+    glideSlopeGroup.visible = showGlideSlope;
   }
 
   function clearTrajectory() {
@@ -346,12 +524,16 @@ export function createPhysicsOverlay(scene) {
   return {
     root,
     trajectoryLine,
+    predictedLine,
+    glideSlopeGroup,
     setSVGFallback,
     setScaleMode,
     setOptions,
     clearTrajectory,
     pushTrajectoryPoint,
     setTrajectoryFromFrames,
+    setPredictedTrajectory,
+    setGlideSlopeCone,
     update,
     updateWindTunnel
   };

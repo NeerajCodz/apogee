@@ -4,9 +4,11 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export const APP_CATALOG = [
   { id: 'apogee', label: 'APOGEE Sim', serverPath: '/apogee/', staticPath: '../apogee/dist/index.html' },
+  { id: 'fleet-arena', label: 'Fleet Arena', serverPath: '/fleet-arena/', staticPath: '../fleet-arena/dist/index.html' },
+  { id: 'mission-planner', label: 'Mission Planner', serverPath: '/mission-planner/', staticPath: '../mission-planner/dist/index.html' },
   { id: 'wind-tunnel', label: 'Wind Tunnel', serverPath: '/wind-tunnel/', staticPath: '../wind-tunnel/dist/index.html' },
   { id: 'rl-lab', label: 'RL Lab', serverPath: '/rl-lab/', staticPath: '../rl-lab/dist/index.html' },
-  { id: 'viewer', label: 'Flight Replay', serverPath: '/viewer/', staticPath: '../viewer/dist/index.html' }
+  { id: 'viewer', label: 'Replay', serverPath: '/viewer/', staticPath: '../viewer/dist/index.html' }
 ];
 
 export function resolveAppHref(appEntry) {

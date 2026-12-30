@@ -1,11 +1,13 @@
 {
   "name": "@apogee/ui",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
-  "description": "Reusable 3D PBR rocket visualization, particle physics, landing complex, vector overlays, 6-DOF fallback physics, and aerospace HUD toolkit for APOGEE apps.",
+  "description": "Reusable 3D PBR rocket visualization, custom GLSL shaders (volumetric plume, reentry plasma, Gerstner ocean), procedural Web Audio, multi-planet/droneship environments, vector overlays, 6-DOF fallback physics & G-FOLD planner for APOGEE apps.",
   "exports": {
     ".": "./src/index.js",
+    "./shaders.js": "./src/shaders.js",
+    "./audio.js": "./src/audio.js",
     "./textures.js": "./src/textures.js",
     "./rocket_mesh.js": "./src/rocket_mesh.js",
     "./environment.js": "./src/environment.js",

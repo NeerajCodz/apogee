@@ -1,7 +1,21 @@
 export {
+  createVolumetricPlumeMaterial,
+  createReentryPlasmaMaterial,
+  createGerstnerOceanMaterial,
+  createFloodlightConeMaterial,
+  sampleGerstnerWaveHeight
+} from './shaders.js';
+
+export {
+  createRocketAudio
+} from './audio.js';
+
+export {
   MATERIAL_PRESETS,
   createHullTextures,
   createPadTextures,
+  createDroneshipDeckTextures,
+  createEarthGlobeTexture,
   createTerrainTextures,
   createParticleTextures,
   createEnvironmentMap
@@ -16,6 +30,7 @@ export {
 
 export {
   PLANET_THEMES,
+  TIME_OF_DAY_PRESETS,
   createEnvironment,
   createLandingComplex
 } from './environment.js';
@@ -39,7 +54,9 @@ export {
   computeAtmosphere,
   computeMassProperties,
   computeWindTunnelAnalysis,
-  createLiveSimulation
+  createLiveSimulation,
+  planTrajectory,
+  runArenaComparison
 } from './live_physics.js';
 
 export {

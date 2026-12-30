@@ -16,6 +16,7 @@ import {
   Vector3
 } from 'three';
 import { createParticleTextures } from './textures.js';
+import { createVolumetricPlumeMaterial } from './shaders.js';
 
 const PARTICLE_VERT = `
 attribute float aSize;
@@ -62,32 +63,6 @@ varying vec2 vUv;
 void main() {
   vUv = uv;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}
-`;
-
-const PLUME_CORE_FRAG = `
-uniform float uTime;
-uniform float uThrottle;
-uniform float uAirDensity;
-varying vec2 vUv;
-
-void main() {
-  float axial = clamp(vUv.y, 0.0, 1.0);
-  float flicker = 0.90 + 0.10 * sin(uTime * 72.0 + vUv.y * 26.0) * cos(uTime * 47.0 - vUv.x * 12.0);
-  float atm = clamp(uAirDensity / 1.225, 0.0, 1.0);
-  float diamonds = pow(max(0.0, sin((1.0 - axial) * 18.0 - uTime * 28.0)), 6.0) * atm * 0.75;
-
-  vec3 hotCore = vec3(1.0, 0.96, 0.90);
-  vec3 midGold = vec3(1.0, 0.68, 0.24);
-  vec3 tailOrange = vec3(0.95, 0.30, 0.06);
-
-  vec3 col = mix(tailOrange, midGold, smoothstep(0.05, 0.58, axial));
-  col = mix(col, hotCore, smoothstep(0.55, 0.96, axial));
-  col += vec3(0.95, 0.92, 1.0) * diamonds * axial;
-
-  float edgeFade = smoothstep(0.0, 0.22, axial) * smoothstep(1.0, 0.88, axial * 0.98 + 0.01);
-  float alpha = edgeFade * uThrottle * (0.68 + 0.32 * atm) * flicker;
-  gl_FragColor = vec4(col * 1.4, clamp(alpha, 0.0, 0.95));
 }
 `;
 
@@ -208,24 +183,23 @@ export function createParticleEngine(scene) {
   plumeGroup.name = 'exhaust_plume_core';
   group.add(plumeGroup);
 
-  const plumeCoreMat = new ShaderMaterial({
-    vertexShader: PLUME_CORE_VERT,
-    fragmentShader: PLUME_CORE_FRAG,
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    side: DoubleSide,
-    uniforms: {
-      uTime: { value: 0 },
-      uThrottle: { value: 0 },
-      uAirDensity: { value: 1.225 }
-    }
-  });
+  // Layered custom GLSL Volumetric Plume: crisp Mach-diamond inner core + billowing outer shear bell
+  const plumeInnerMat = createVolumetricPlumeMaterial({ layer: 1.0, tint: 0xffffff });
+  const plumeOuterMat = createVolumetricPlumeMaterial({ layer: 0.0, tint: 0xffd6b0 });
 
-  const coreGeo = new CylinderGeometry(0.68, 0.12, 1.0, 24, 16, true);
-  const plumeCore = new Mesh(coreGeo, plumeCoreMat);
+  const innerGeo = new CylinderGeometry(0.62, 0.22, 1.0, 28, 22, true);
+  const plumeCore = new Mesh(innerGeo, plumeInnerMat);
+  plumeCore.name = 'plume_inner_volumetric';
   plumeCore.position.y = -0.5;
+  plumeCore.renderOrder = 6;
   plumeGroup.add(plumeCore);
+
+  const outerGeo = new CylinderGeometry(0.88, 0.42, 1.0, 28, 22, true);
+  const plumeOuter = new Mesh(outerGeo, plumeOuterMat);
+  plumeOuter.name = 'plume_outer_volumetric';
+  plumeOuter.position.y = -0.5;
+  plumeOuter.renderOrder = 5;
+  plumeGroup.add(plumeOuter);
 
   const diamondMat = new ShaderMaterial({
     vertexShader: PLUME_CORE_VERT,
@@ -322,6 +296,7 @@ export function createParticleEngine(scene) {
   let enabled = true;
   let exploded = false;
   let currentPlanet = 'earth';
+  let currentPadMode = 'fixed';
   let scaleMode = 'v2';
   let streamlineCfg = {
     enabled: false,
@@ -340,6 +315,10 @@ export function createParticleEngine(scene) {
 
   function setPlanet(planet) {
     currentPlanet = planet || 'earth';
+  }
+
+  function setPadMode(padMode) {
+    currentPadMode = padMode === 'droneship' ? 'droneship' : 'fixed';
   }
 
   function setScaleMode(mode) {
@@ -499,16 +478,20 @@ export function createParticleEngine(scene) {
     rocketVel = null,
     rocketGroup = null,
     rcsPods = [],
+    failedNozzles = null,
     throttle = 0,
     airDensity = 1.225,
+    pressureRatio = null,
     windThree = null,
     rcsTorque = null,
     padY = 0,
+    padMode = null,
     gravityMag = 9.81,
     outcome = null
   } = {}) {
     if (!enabled) return;
     const h = Math.max(0.001, Math.min(dt, 0.05));
+    if (padMode === 'fixed' || padMode === 'droneship') currentPadMode = padMode;
 
     if (streamlineCfg.enabled) {
       plumeGroup.visible = false;
@@ -517,7 +500,9 @@ export function createParticleEngine(scene) {
     }
 
     const sc = scaleMode === 'v1' ? 0.3 : 1.0;
-    const atm = Math.max(0, Math.min(1, airDensity / 1.225));
+    const atm = Number.isFinite(pressureRatio)
+      ? Math.max(0, Math.min(1, pressureRatio))
+      : Math.max(0, Math.min(1, airDensity / 1.225));
     const wx = windThree ? windThree.x : 0;
     const wy = windThree ? windThree.y : 0;
     const wz = windThree ? windThree.z : 0;
@@ -535,36 +520,66 @@ export function createParticleEngine(scene) {
       _perp2.crossVectors(exhaustDir, _perp1).normalize();
     }
 
-    // 1. Volumetric Inner Plume Core & Mach Diamonds
+    // 1. Layered Custom GLSL Volumetric Plume Core & Mach Shock Diamonds
     if (throttle > 0.02 && nozzlePos && exhaustDir && outcome !== 'crashed') {
       plumeGroup.visible = true;
       plumeGroup.position.copy(nozzlePos);
       _quat.setFromUnitVectors(_down, exhaustDir);
       plumeGroup.quaternion.copy(_quat);
 
-      const vacuumSpread = 1.0 + (1.0 - atm) * 1.35;
-      const coreLen = (2.8 + throttle * 6.8) * sc;
-      const coreRad = nozzleExitRadius * (1.1 + throttle * 0.45) * vacuumSpread;
+      const vacuumSpread = 1.0 + (1.0 - atm) * 1.45;
+      const coreLen = (3.2 + throttle * 7.6) * sc;
+      const coreRad = nozzleExitRadius * (1.15 + throttle * 0.5) * vacuumSpread;
 
       plumeCore.scale.set(coreRad, coreLen, coreRad);
       plumeCore.position.y = -coreLen * 0.5;
-      plumeCoreMat.uniforms.uTime.value = timeS;
-      plumeCoreMat.uniforms.uThrottle.value = throttle;
-      plumeCoreMat.uniforms.uAirDensity.value = airDensity;
+      plumeInnerMat.uniforms.uTime.value = timeS;
+      plumeInnerMat.uniforms.uThrottle.value = throttle;
+      plumeInnerMat.uniforms.uPressureRatio.value = atm;
 
-      diamondMat.uniforms.uAlpha.value = throttle * (0.15 + 0.85 * atm);
+      const outerLen = coreLen * (1.28 + (1.0 - atm) * 0.35);
+      const outerRad = coreRad * (1.42 + (1.0 - atm) * 0.65);
+      plumeOuter.scale.set(outerRad, outerLen, outerRad);
+      plumeOuter.position.y = -outerLen * 0.5;
+      plumeOuterMat.uniforms.uTime.value = timeS;
+      plumeOuterMat.uniforms.uThrottle.value = throttle * 0.85;
+      plumeOuterMat.uniforms.uPressureRatio.value = atm;
+
+      diamondMat.uniforms.uAlpha.value = throttle * Math.max(0, (atm - 0.05) / 0.95) * 0.85;
       for (let i = 0; i < machDiamonds.length; i++) {
         const d = machDiamonds[i];
-        const frac = (i + 0.65) / (machDiamonds.length + 0.6);
-        const distY = -frac * coreLen * 0.92;
-        const shrink = (1 - frac * 0.65) * nozzleExitRadius * (0.72 + 0.25 * throttle);
-        const pulse = 0.92 + 0.14 * Math.sin(timeS * 55 + i * 1.7);
+        const frac = (i + 0.62) / (machDiamonds.length + 0.55);
+        const distY = -frac * coreLen * 0.88;
+        const shrink = (1 - frac * 0.64) * nozzleExitRadius * (0.68 + 0.25 * throttle);
+        const pulse = 0.93 + 0.13 * Math.sin(timeS * 58 + i * 1.7);
         d.position.set(0, distY, 0);
-        d.scale.set(shrink * pulse, shrink * 2.1 * pulse, shrink * pulse);
-        d.visible = atm > 0.05 && throttle > 0.12;
+        d.scale.set(shrink * pulse, shrink * 2.0 * pulse, shrink * pulse);
+        d.visible = atm > 0.08 && throttle > 0.14;
       }
     } else {
       plumeGroup.visible = false;
+    }
+
+    // 1b. Engine-Out Dark Oily Smoke Wisps from Failed Nozzles
+    if (Array.isArray(failedNozzles) && failedNozzles.length > 0 && outcome !== 'crashed') {
+      const rvx = rocketVel ? rocketVel.x : 0;
+      const rvy = rocketVel ? rocketVel.y : 0;
+      const rvz = rocketVel ? rocketVel.z : 0;
+      for (const fPos of failedNozzles) {
+        if (Math.random() < 0.72 * Math.max(0.4, h * 60)) {
+          smokePool.spawn(
+            fPos.x + (Math.random() - 0.5) * 0.12 * sc,
+            fPos.y - 0.1 * sc,
+            fPos.z + (Math.random() - 0.5) * 0.12 * sc,
+            rvx * 0.35 + wx * 0.4 + (Math.random() - 0.5) * 1.2 * sc,
+            rvy * 0.2 - (2.0 + Math.random() * 2.5) * sc,
+            rvz * 0.35 + wz * 0.4 + (Math.random() - 0.5) * 1.2 * sc,
+            0.9 + Math.random() * 0.9,
+            0.42 * sc, 2.4 * sc, 0.52,
+            0.12, 0.11, 0.11, 1
+          );
+        }
+      }
     }
 
     // 2. Main Exhaust Plume + Pad Impingement
@@ -612,7 +627,8 @@ export function createParticleEngine(scene) {
           const prox = Math.max(0, 1 - rayT / maxRange);
           impIntensity = throttle * Math.pow(prox, 1.15);
 
-          if (currentPlanet === 'mars') _tmpColor.setRGB(0.76, 0.46, 0.30);
+          if (currentPadMode === 'droneship') _tmpColor.setRGB(0.86, 0.93, 0.98);
+          else if (currentPlanet === 'mars') _tmpColor.setRGB(0.76, 0.46, 0.30);
           else if (currentPlanet === 'moon') _tmpColor.setRGB(0.62, 0.63, 0.66);
           else _tmpColor.setRGB(0.84, 0.82, 0.78);
 
@@ -872,6 +888,7 @@ export function createParticleEngine(scene) {
     group,
     setEnabled,
     setPlanet,
+    setPadMode,
     setScaleMode,
     setStreamlineMode,
     setViewportHeight,

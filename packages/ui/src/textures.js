@@ -454,7 +454,7 @@ export function createTerrainTextures(planet = 'earth') {
     if (planet === 'mars') {
       actx.fillStyle = rand() > 0.5 ? `rgba(176, 98, 58, ${alpha})` : `rgba(84, 42, 26, ${alpha})`;
     } else if (planet === 'moon') {
-      actx.fillStyle = rand() > 0.5 ? `rgba(138, 140, 146, ${alpha})` : `rgba(48, 50, 54, ${alpha})`;
+      actx.fillStyle = rand() > 0.5 ? `rgba(154, 158, 166, ${alpha})` : `rgba(48, 50, 56, ${alpha})`;
     } else {
       actx.fillStyle = rand() > 0.45 ? `rgba(74, 86, 64, ${alpha})` : `rgba(48, 54, 46, ${alpha})`;
     }
@@ -467,6 +467,45 @@ export function createTerrainTextures(planet = 'earth') {
     bctx.beginPath();
     bctx.arc(x, y, r, 0, Math.PI * 2);
     bctx.fill();
+  }
+
+  // Procedural impact craters for Mars & Lunar regolith
+  if (planet === 'mars' || planet === 'moon') {
+    const craterCount = planet === 'moon' ? 48 : 28;
+    for (let c = 0; c < craterCount; c++) {
+      const cx = rand() * w;
+      const cy = rand() * h;
+      const cr = 8 + rand() * (planet === 'moon' ? 38 : 28);
+
+      // Raised bright rim
+      const rimCol = planet === 'moon' ? 'rgba(182, 186, 194, 0.34)' : 'rgba(188, 114, 72, 0.28)';
+      actx.strokeStyle = rimCol;
+      actx.lineWidth = Math.max(2, cr * 0.14);
+      actx.beginPath();
+      actx.arc(cx, cy, cr, 0, Math.PI * 2);
+      actx.stroke();
+
+      // Depressed shadowed bowl
+      const bowl = actx.createRadialGradient(cx + cr * 0.18, cy + cr * 0.18, cr * 0.1, cx, cy, cr);
+      bowl.addColorStop(0, planet === 'moon' ? 'rgba(34, 36, 40, 0.48)' : 'rgba(66, 30, 18, 0.40)');
+      bowl.addColorStop(0.75, 'rgba(0, 0, 0, 0.14)');
+      bowl.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      actx.fillStyle = bowl;
+      actx.beginPath();
+      actx.arc(cx, cy, cr * 0.94, 0, Math.PI * 2);
+      actx.fill();
+
+      // Bump crater ring + depression
+      bctx.strokeStyle = 'rgba(225, 225, 225, 0.55)';
+      bctx.lineWidth = Math.max(2, cr * 0.14);
+      bctx.beginPath();
+      bctx.arc(cx, cy, cr, 0, Math.PI * 2);
+      bctx.stroke();
+      bctx.fillStyle = 'rgba(42, 42, 42, 0.45)';
+      bctx.beginPath();
+      bctx.arc(cx, cy, cr * 0.85, 0, Math.PI * 2);
+      bctx.fill();
+    }
   }
 
   const bundle = {
@@ -530,14 +569,234 @@ export function createParticleTextures() {
   return particleCache;
 }
 
-export function createEnvironmentMap(renderer, planet = 'earth') {
+let droneshipDeckCache = null;
+
+export function createDroneshipDeckTextures() {
+  if (!HAS_DOM) return { map: null, bumpMap: null, roughnessMap: null };
+  if (droneshipDeckCache) return droneshipDeckCache;
+
+  const w = 1024;
+  const h = 1024;
+  const albedo = makeCanvas(w, h);
+  const bump = makeCanvas(w, h);
+  const rough = makeCanvas(w, h);
+  const actx = albedo.getContext('2d');
+  const bctx = bump.getContext('2d');
+  const rctx = rough.getContext('2d');
+  const rand = mulberry32(8051);
+
+  // Dark weathered naval non-skid steel deck
+  actx.fillStyle = '#252c34';
+  actx.fillRect(0, 0, w, h);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, w, h);
+  rctx.fillStyle = '#a8a8a8';
+  rctx.fillRect(0, 0, w, h);
+
+  // Steel plate grid & welded seams
+  const cols = 10;
+  const rows = 8;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const px = (c / cols) * w;
+      const py = (r / rows) * h;
+      const pw = w / cols;
+      const ph = h / rows;
+      const shade = Math.floor((rand() - 0.5) * 18);
+      actx.fillStyle = shade > 0
+        ? `rgba(255,255,255,${shade / 255})`
+        : `rgba(0,0,0,${Math.abs(shade) / 255})`;
+      actx.fillRect(px, py, pw, ph);
+      actx.strokeStyle = 'rgba(12, 16, 20, 0.72)';
+      actx.lineWidth = 3;
+      actx.strokeRect(px, py, pw, ph);
+
+      bctx.strokeStyle = '#3c3c3c';
+      bctx.lineWidth = 3;
+      bctx.strokeRect(px, py, pw, ph);
+    }
+  }
+
+  // Salt spray, marine rust patina, and non-skid grit
+  for (let i = 0; i < 12000; i++) {
+    const x = rand() * w;
+    const y = rand() * h;
+    const sz = 1 + rand() * 3.2;
+    const rust = rand() > 0.92;
+    actx.fillStyle = rust
+      ? `rgba(116, 62, 34, ${0.08 + rand() * 0.16})`
+      : `rgba(${42 + Math.floor(rand() * 38)}, ${48 + Math.floor(rand() * 38)}, ${56 + Math.floor(rand() * 40)}, 0.25)`;
+    actx.fillRect(x, y, sz, sz);
+    const rv = 135 + Math.floor(rand() * 75);
+    rctx.fillStyle = `rgba(${rv},${rv},${rv},0.22)`;
+    rctx.fillRect(x, y, sz, sz);
+  }
+
+  // Bold yellow-black diagonal hazard chevron perimeter
+  const border = 42;
+  actx.strokeStyle = '#e8aa24';
+  actx.lineWidth = 24;
+  actx.strokeRect(border, border, w - border * 2, h - border * 2);
+
+  actx.save();
+  actx.strokeStyle = '#14171a';
+  actx.lineWidth = 20;
+  actx.setLineDash([28, 28]);
+  actx.strokeRect(border, border, w - border * 2, h - border * 2);
+  actx.restore();
+
+  // Inner deck safety border line
+  actx.strokeStyle = 'rgba(235, 242, 248, 0.72)';
+  actx.lineWidth = 6;
+  actx.strokeRect(border + 34, border + 34, w - (border + 34) * 2, h - (border + 34) * 2);
+
+  // Center landing target X / Circle / APOGEE insignia
+  const cx = w / 2;
+  const cy = h / 2;
+
+  actx.strokeStyle = 'rgba(244, 247, 250, 0.88)';
+  actx.lineWidth = 18;
+  actx.beginPath();
+  actx.arc(cx, cy, 295, 0, Math.PI * 2);
+  actx.stroke();
+
+  actx.strokeStyle = 'rgba(255, 132, 46, 0.92)';
+  actx.lineWidth = 14;
+  actx.beginPath();
+  actx.arc(cx, cy, 195, 0, Math.PI * 2);
+  actx.stroke();
+
+  // Crosshair ticks
+  actx.strokeStyle = 'rgba(244, 247, 250, 0.82)';
+  actx.lineWidth = 12;
+  for (let a = 0; a < 4; a++) {
+    const ang = (a * Math.PI) / 2;
+    actx.beginPath();
+    actx.moveTo(cx + Math.cos(ang) * 120, cy + Math.sin(ang) * 120);
+    actx.lineTo(cx + Math.cos(ang) * 345, cy + Math.sin(ang) * 345);
+    actx.stroke();
+  }
+
+  // Stylized A-X centerpiece
+  actx.strokeStyle = 'rgba(255, 246, 232, 0.92)';
+  actx.lineWidth = 20;
+  actx.beginPath();
+  actx.moveTo(cx - 64, cy + 72);
+  actx.lineTo(cx, cy - 82);
+  actx.lineTo(cx + 64, cy + 72);
+  actx.moveTo(cx - 38, cy + 14);
+  actx.lineTo(cx + 38, cy + 14);
+  actx.stroke();
+
+  // Stencil deck lettering
+  actx.fillStyle = 'rgba(240, 246, 252, 0.88)';
+  actx.font = '800 54px "Segoe UI", Arial, sans-serif';
+  actx.textAlign = 'center';
+  actx.textBaseline = 'middle';
+  actx.fillText('APOGEE ASDS-01', cx, 132);
+  actx.font = '700 32px ui-monospace, Consolas, monospace';
+  actx.fillStyle = 'rgba(232, 170, 36, 0.90)';
+  actx.fillText('AUTONOMOUS RECOVERY BARGE', cx, h - 122);
+
+  // Heavy central rocket exhaust scorch mark
+  const scorch = actx.createRadialGradient(cx, cy, 14, cx, cy, 270);
+  scorch.addColorStop(0, 'rgba(10, 10, 10, 0.82)');
+  scorch.addColorStop(0.35, 'rgba(18, 17, 16, 0.54)');
+  scorch.addColorStop(0.7, 'rgba(30, 26, 24, 0.22)');
+  scorch.addColorStop(1, 'rgba(30, 26, 24, 0)');
+  actx.fillStyle = scorch;
+  actx.fillRect(0, 0, w, h);
+
+  droneshipDeckCache = {
+    map: configureTexture(albedo, { srgb: true }),
+    bumpMap: configureTexture(bump),
+    roughnessMap: configureTexture(rough)
+  };
+  return droneshipDeckCache;
+}
+
+let earthGlobeCache = null;
+
+export function createEarthGlobeTexture() {
+  if (!HAS_DOM) return null;
+  if (earthGlobeCache) return earthGlobeCache;
+
+  const w = 512;
+  const h = 256;
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext('2d');
+  const rand = mulberry32(1969);
+
+  // Deep space-view ocean gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#d8e8f8');
+  grad.addColorStop(0.12, '#1d5ca8');
+  grad.addColorStop(0.5, '#0f4288');
+  grad.addColorStop(0.88, '#1b549c');
+  grad.addColorStop(1.0, '#d8e8f8');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Continents
+  for (let i = 0; i < 38; i++) {
+    const cx = rand() * w;
+    const cy = 36 + rand() * (h - 72);
+    const rx = 14 + rand() * 52;
+    const ry = 10 + rand() * 34;
+    ctx.fillStyle = rand() > 0.35 ? 'rgba(62, 128, 76, 0.82)' : 'rgba(164, 142, 98, 0.78)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, (rand() - 0.5) * 1.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Swirling white cloud bands
+  for (let i = 0; i < 85; i++) {
+    const cx = rand() * w;
+    const cy = 18 + rand() * (h - 36);
+    const rx = 16 + rand() * 74;
+    const ry = 4 + rand() * 14;
+    ctx.fillStyle = `rgba(246, 251, 255, ${0.22 + rand() * 0.45})`;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, (rand() - 0.5) * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  earthGlobeCache = configureTexture(c, { srgb: true });
+  return earthGlobeCache;
+}
+
+export function createEnvironmentMap(renderer, planet = 'earth', timeOfDay = 'day') {
   if (!renderer || typeof renderer.getContext !== 'function') return null;
   const pmrem = new PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
 
   const envScene = new Scene();
-  const topColor = planet === 'mars' ? 0xc27b56 : planet === 'moon' ? 0x090b10 : 0x4b7cb8;
-  const botColor = planet === 'mars' ? 0x5c3420 : planet === 'moon' ? 0x26282c : 0x3b4139;
+  let topColor = planet === 'mars' ? 0xc27b56 : planet === 'moon' ? 0x090b10 : 0x4b7cb8;
+  let botColor = planet === 'mars' ? 0x5c3420 : planet === 'moon' ? 0x26282c : 0x3b4139;
+  let sunCol = planet === 'mars' ? 0xffe4c4 : 0xfff8eb;
+  let sunPos = [22, 24, 12];
+  let bounceCol = planet === 'mars' ? 0xd99b70 : planet === 'moon' ? 0x565b66 : 0xa9c8e8;
+  let hemiInt = 2.0;
+  let keyInt = 3.0;
+
+  if (timeOfDay === 'golden' && planet !== 'moon') {
+    topColor = planet === 'mars' ? 0x3c1d18 : 0x26355a;
+    botColor = planet === 'mars' ? 0x4e2718 : 0x382820;
+    sunCol = 0xff9a44;
+    sunPos = [32, 6.5, 16];
+    bounceCol = 0xffb46e;
+    hemiInt = 1.65;
+    keyInt = 3.4;
+  } else if (timeOfDay === 'night') {
+    topColor = 0x070d1a;
+    botColor = 0x101824;
+    sunCol = 0x7ea2d4;
+    sunPos = [-20, 22, -14];
+    bounceCol = 0xffb978;
+    hemiInt = 0.85;
+    keyInt = 1.25;
+  }
+
   envScene.background = new Color(topColor);
 
   const dome = new Mesh(
@@ -548,21 +807,21 @@ export function createEnvironmentMap(renderer, planet = 'earth') {
 
   const sunBall = new Mesh(
     new SphereGeometry(5.5, 16, 12),
-    new MeshBasicMaterial({ color: planet === 'mars' ? 0xffe4c4 : 0xfff8eb })
+    new MeshBasicMaterial({ color: sunCol })
   );
-  sunBall.position.set(22, 24, 12);
+  sunBall.position.set(sunPos[0], sunPos[1], sunPos[2]);
   envScene.add(sunBall);
 
   const horizonBounce = new Mesh(
-    new SphereGeometry(4.5, 12, 8),
-    new MeshBasicMaterial({ color: planet === 'mars' ? 0xd99b70 : planet === 'moon' ? 0x565b66 : 0xa9c8e8 })
+    new SphereGeometry(4.8, 12, 8),
+    new MeshBasicMaterial({ color: bounceCol })
   );
   horizonBounce.position.set(-24, 8, -14);
   envScene.add(horizonBounce);
 
-  envScene.add(new HemisphereLight(topColor, botColor, 2.0));
-  const key = new DirectionalLight(0xfff5e4, 3.0);
-  key.position.set(16, 20, 10);
+  envScene.add(new HemisphereLight(topColor, botColor, hemiInt));
+  const key = new DirectionalLight(sunCol, keyInt);
+  key.position.set(sunPos[0] * 0.8, sunPos[1] * 0.8, sunPos[2] * 0.8);
   envScene.add(key);
 
   const rt = pmrem.fromScene(envScene, 0.035);

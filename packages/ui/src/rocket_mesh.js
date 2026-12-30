@@ -14,6 +14,7 @@ import {
   Vector3
 } from 'three';
 import { MATERIAL_PRESETS, createHullTextures } from './textures.js';
+import { createReentryPlasmaMaterial } from './shaders.js';
 
 export const V1_SPEC = {
   mode: 'v1',
@@ -22,7 +23,8 @@ export const V1_SPEC = {
   nozzle_z_m: -1.12,
   foot_z_m: -1.2,
   foot_radius_m: 0.45,
-  material_preset: 'al_li_2195'
+  material_preset: 'al_li_2195',
+  engine_count: 1
 };
 
 export const V2_DEFAULT_SPEC = {
@@ -32,7 +34,8 @@ export const V2_DEFAULT_SPEC = {
   nozzle_z_m: -6.75,
   foot_z_m: -7.2,
   foot_radius_m: 2.4,
-  material_preset: 'al_li_2195'
+  material_preset: 'al_li_2195',
+  engine_count: 1
 };
 
 function enableShadows(object) {
@@ -78,12 +81,12 @@ function buildGridFin(scale, material) {
   return fin;
 }
 
-function buildEngineBell(radius, length, outerMat, innerMat, manifoldMat) {
+function buildEngineBell(radius, length, outerMat, manifoldMat, includeGasGen = true) {
   const engine = new Group();
   const points = [];
   const throatR = radius * 0.24;
   const exitR = radius * 0.66;
-  const steps = 18;
+  const steps = 16;
   for (let i = 0; i <= steps; i++) {
     const u = i / steps;
     let r;
@@ -98,40 +101,87 @@ function buildEngineBell(radius, length, outerMat, innerMat, manifoldMat) {
     points.push(new Vector2(r, y));
   }
 
-  const bell = new Mesh(new LatheGeometry(points, 36), outerMat);
+  const bell = new Mesh(new LatheGeometry(points, 28), outerMat);
   bell.name = 'engine_bell';
   engine.add(bell);
 
+  const innerMat = new MeshStandardMaterial({
+    color: 0x261d1c,
+    emissive: new Color(0x000000),
+    emissiveIntensity: 0,
+    metalness: 0.4,
+    roughness: 0.5,
+    side: 2
+  });
   const innerPoints = points.map(p => new Vector2(Math.max(0.01, p.x * 0.91), p.y));
-  const innerBell = new Mesh(new LatheGeometry(innerPoints, 28), innerMat);
+  const innerBell = new Mesh(new LatheGeometry(innerPoints, 22), innerMat);
   innerBell.name = 'engine_throat_glow';
   engine.add(innerBell);
 
-  for (const frac of [0.38, 0.62, 0.84, 0.98]) {
+  for (const frac of [0.38, 0.64, 0.88]) {
     const k = (frac - 0.22) / 0.78;
     const rr = throatR + (exitR - throatR) * Math.pow(k, 0.62) + radius * 0.018;
-    const ring = new Mesh(new TorusGeometry(rr, radius * 0.022, 8, 32), manifoldMat);
+    const ring = new Mesh(new TorusGeometry(rr, radius * 0.022, 8, 24), manifoldMat);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = -frac * length;
     engine.add(ring);
   }
 
-  const ggPipe = new Mesh(
-    new CylinderGeometry(radius * 0.065, radius * 0.08, length * 0.72, 12),
-    manifoldMat
-  );
-  ggPipe.position.set(radius * 0.44, -length * 0.42, radius * 0.22);
-  ggPipe.rotation.z = 0.14;
-  engine.add(ggPipe);
+  if (includeGasGen) {
+    const ggPipe = new Mesh(
+      new CylinderGeometry(radius * 0.065, radius * 0.08, length * 0.72, 10),
+      manifoldMat
+    );
+    ggPipe.position.set(radius * 0.44, -length * 0.42, radius * 0.22);
+    ggPipe.rotation.z = 0.14;
+    engine.add(ggPipe);
+  }
 
-  return { engine, innerMat, exitY: -length, exitRadius: exitR };
+  return { engine, bell, innerMat, exitY: -length, exitRadius: exitR };
+}
+
+function getClusterLayout(count, R, bellLength) {
+  if (count === 9) {
+    const subR = R * 0.42;
+    const subLen = bellLength * 0.84;
+    const ringDist = R * 0.62;
+    const items = [{ x: 0, z: 0, r: subR, len: subLen }];
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      items.push({
+        x: Math.cos(a) * ringDist,
+        z: Math.sin(a) * ringDist,
+        r: subR * 0.94,
+        len: subLen * 0.96
+      });
+    }
+    return items;
+  }
+  if (count === 3) {
+    const subR = R * 0.56;
+    const subLen = bellLength * 0.92;
+    const ringDist = R * 0.44;
+    const items = [];
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+      items.push({
+        x: Math.cos(a) * ringDist,
+        z: Math.sin(a) * ringDist,
+        r: subR,
+        len: subLen
+      });
+    }
+    return items;
+  }
+  return [{ x: 0, z: 0, r: R, len: bellLength }];
 }
 
 export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   const normalized = {
     ...V2_DEFAULT_SPEC,
     ...specInput,
-    material_preset: specInput?.material_preset ?? specInput?.materialPreset ?? 'al_li_2195'
+    material_preset: specInput?.material_preset ?? specInput?.materialPreset ?? 'al_li_2195',
+    engine_count: specInput?.engine_count ?? specInput?.engineCount ?? 1
   };
   if (typeof specInput?.scale === 'number' && specInput.scale !== 1) {
     normalized.hull_length_m *= specInput.scale;
@@ -170,21 +220,13 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   const titaniumMat = new MeshStandardMaterial({ color: 0x6f7782, metalness: 0.78, roughness: 0.34 });
   const chromeMat = new MeshStandardMaterial({ color: 0xdce4ec, metalness: 0.94, roughness: 0.16 });
   const inconelMat = new MeshStandardMaterial({ color: 0x4b484c, metalness: 0.86, roughness: 0.32 });
-
-  const throatGlowMat = new MeshStandardMaterial({
-    color: 0x261d1c,
-    emissive: new Color(0x000000),
-    emissiveIntensity: 0,
-    metalness: 0.4,
-    roughness: 0.5,
-    side: 2
-  });
+  const deadEngineMat = new MeshStandardMaterial({ color: 0x191718, metalness: 0.32, roughness: 0.86 });
 
   const loxMat = new MeshPhysicalMaterial({
     color: 0x49c6ff,
     emissive: 0x0b3a59,
-    emissiveIntensity: 0.35,
-    roughness: 0.18,
+    emissiveIntensity: 0.38,
+    roughness: 0.16,
     metalness: 0.08,
     transparent: true,
     opacity: 0.88
@@ -193,8 +235,8 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   const rp1Mat = new MeshPhysicalMaterial({
     color: 0xe68b2e,
     emissive: 0x4d2204,
-    emissiveIntensity: 0.28,
-    roughness: 0.22,
+    emissiveIntensity: 0.30,
+    roughness: 0.20,
     metalness: 0.06,
     transparent: true,
     opacity: 0.88
@@ -208,18 +250,52 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
     roughness: 0.2
   });
 
+  const accentStripeMat = new MeshStandardMaterial({
+    color: 0xff7a3d,
+    emissive: new Color(0x000000),
+    emissiveIntensity: 0,
+    metalness: 0.25,
+    roughness: 0.35
+  });
+
+  const stressRingMat = new MeshStandardMaterial({
+    color: 0x262c34,
+    emissive: new Color(0x000000),
+    emissiveIntensity: 0,
+    metalness: 0.45,
+    roughness: 0.42
+  });
+
   // 1. Main Cylindrical Pressurized Fuselage
   const bodyMesh = new Mesh(new CylinderGeometry(R, R, L, 48, 1, false), hullMat);
   bodyMesh.name = 'rocket_body';
   root.add(bodyMesh);
 
-  // 2. Internal Cutaway Propellant Tanks (LOX upper, RP-1 lower)
+  // Team/Policy Accent Livery Collar (used in Fleet Arena + sleek accent band)
+  const accentCollar = new Mesh(
+    new CylinderGeometry(R * 1.018, R * 1.018, L * 0.032, 40),
+    accentStripeMat
+  );
+  accentCollar.name = 'accent_collar';
+  accentCollar.position.y = halfL - L * 0.135;
+  root.add(accentCollar);
+
+  // Structural Stress Band near mid-aft load ring
+  const stressBand = new Mesh(
+    new CylinderGeometry(R * 1.016, R * 1.016, L * 0.025, 40),
+    stressRingMat
+  );
+  stressBand.name = 'stress_band';
+  stressBand.position.y = -halfL + L * 0.095;
+  root.add(stressBand);
+
+  // 2. Internal Cutaway Propellant Tanks (LOX upper, RP-1 lower) with Animated 3D Slosh Surface Tilt
   const internalGroup = new Group();
   internalGroup.name = 'propellant_tanks';
   internalGroup.visible = false;
   root.add(internalGroup);
 
-  const tankR = R * 0.88;
+  const tankR = R * 0.87;
   const loxMaxH = L * 0.35;
   const loxBaseY = L * 0.02;
   const rp1MaxH = L * 0.35;
@@ -230,10 +306,20 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   loxLiquid.position.y = loxBaseY + loxMaxH * 0.5;
   internalGroup.add(loxLiquid);
 
+  const loxSurface = new Mesh(new CylinderGeometry(tankR * 0.99, tankR * 0.99, 0.06 * scale, 32), loxMat);
+  loxSurface.name = 'lox_slosh_surface';
+  loxSurface.position.y = loxBaseY + loxMaxH;
+  internalGroup.add(loxSurface);
+
   const rp1Liquid = new Mesh(new CylinderGeometry(tankR, tankR, 1, 32), rp1Mat);
   rp1Liquid.scale.y = rp1MaxH;
   rp1Liquid.position.y = rp1BaseY + rp1MaxH * 0.5;
   internalGroup.add(rp1Liquid);
+
+  const rp1Surface = new Mesh(new CylinderGeometry(tankR * 0.99, tankR * 0.99, 0.06 * scale, 32), rp1Mat);
+  rp1Surface.name = 'rp1_slosh_surface';
+  rp1Surface.position.y = rp1BaseY + rp1MaxH;
+  internalGroup.add(rp1Surface);
 
   for (const by of [loxBaseY + loxMaxH, loxBaseY, rp1BaseY]) {
     const dome = new Mesh(new SphereGeometry(tankR, 24, 12), bulkheadMat);
@@ -339,33 +425,91 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
 
   // 7. Octaweb Aft Thrust Skirt & Heat Shield
   const skirtH = L * 0.075;
-  const octaweb = new Mesh(new CylinderGeometry(R * 1.02, R * 1.08, skirtH, 32), darkCarbonMat);
+  const octaweb = new Mesh(new CylinderGeometry(R * 1.02, R * 1.12, skirtH, 32), darkCarbonMat);
   octaweb.position.y = -halfL + skirtH * 0.35;
   root.add(octaweb);
 
-  const heatShield = new Mesh(new CylinderGeometry(R * 1.05, R * 0.92, R * 0.18, 32), titaniumMat);
+  const heatShield = new Mesh(new CylinderGeometry(R * 1.08, R * 0.96, R * 0.18, 32), titaniumMat);
   heatShield.position.y = -halfL - R * 0.06;
   root.add(heatShield);
 
-  // 8. Gimbaled Inconel-718 Parabolic Engine Bell
+  // 7b. Reentry Aero-Heating Plasma Sheath (GLSL shader around aft heatshield & lower fuselage)
+  const plasmaMat = createReentryPlasmaMaterial();
+  const plasmaPts = [];
+  const pSteps = 14;
+  const sheathH = L * 0.42;
+  for (let i = 0; i <= pSteps; i++) {
+    const u = i / pSteps; // 0 = aft stagnation cap, 1 = mid hull
+    const r = u < 0.18
+      ? R * (0.28 + 0.98 * Math.sin((u / 0.18) * (Math.PI * 0.5)))
+      : R * (1.26 - 0.10 * ((u - 0.18) / 0.82));
+    const y = -halfL - R * 0.36 + u * sheathH;
+    plasmaPts.push(new Vector2(r, y));
+  }
+  const plasmaSheath = new Mesh(new LatheGeometry(plasmaPts, 32), plasmaMat);
+  plasmaSheath.name = 'reentry_plasma_sheath';
+  plasmaSheath.visible = false;
+  plasmaSheath.renderOrder = 7;
+  root.add(plasmaSheath);
+
+  // 8. Gimbaled Multi-Engine Cluster (1, 3, or 9 Octaweb Inconel-718 Bells)
   const bellLength = Math.max(0.18, Math.abs(spec.nozzle_z_m) - halfL);
   const gimbalPivot = new Group();
   gimbalPivot.name = 'gimbal_pivot';
   gimbalPivot.position.y = -halfL - R * 0.02;
   root.add(gimbalPivot);
 
-  const engineParts = buildEngineBell(R, bellLength, inconelMat, throatGlowMat, titaniumMat);
-  gimbalPivot.add(engineParts.engine);
+  let engineCount = 1;
+  let engineUnits = [];
+  let engineHealth = [1.0];
+  let primaryExitRadius = R * 0.66;
+  const nozzleExitLocal = new Vector3(0, -bellLength, 0);
 
-  for (const [ax, az] of [[R * 0.56, 0], [0, R * 0.56]]) {
-    const tvcRod = new Mesh(new CylinderGeometry(R * 0.032, R * 0.032, bellLength * 0.55, 8), chromeMat);
-    tvcRod.position.set(ax, -bellLength * 0.28, az);
-    tvcRod.rotation.z = ax ? 0.25 : 0;
-    tvcRod.rotation.x = az ? -0.25 : 0;
-    gimbalPivot.add(tvcRod);
+  function rebuildEngineCluster(count = 1) {
+    const normalizedCount = count === 9 ? 9 : count === 3 ? 3 : 1;
+    engineCount = normalizedCount;
+    while (gimbalPivot.children.length > 0) {
+      gimbalPivot.remove(gimbalPivot.children[0]);
+    }
+    engineUnits = [];
+    const layout = getClusterLayout(engineCount, R, bellLength);
+    primaryExitRadius = layout[0].r * 0.66;
+    nozzleExitLocal.set(0, -layout[0].len, 0);
+
+    layout.forEach((slot, idx) => {
+      const unitPivot = new Group();
+      unitPivot.name = `engine_unit_${idx}`;
+      unitPivot.position.set(slot.x, 0, slot.z);
+
+      const parts = buildEngineBell(slot.r, slot.len, inconelMat, titaniumMat, engineCount === 1);
+      unitPivot.add(parts.engine);
+      gimbalPivot.add(unitPivot);
+
+      engineUnits.push({
+        index: idx,
+        pivot: unitPivot,
+        bell: parts.bell,
+        innerMat: parts.innerMat,
+        exitLocal: new Vector3(0, parts.exitY, 0),
+        exitRadius: parts.exitRadius,
+        health: 1.0
+      });
+    });
+
+    // TVC hydraulic actuator rods
+    for (const [ax, az] of [[R * 0.56, 0], [0, R * 0.56]]) {
+      const tvcRod = new Mesh(new CylinderGeometry(R * 0.032, R * 0.032, bellLength * 0.55, 8), chromeMat);
+      tvcRod.position.set(ax, -bellLength * 0.28, az);
+      tvcRod.rotation.z = ax ? 0.25 : 0;
+      tvcRod.rotation.x = az ? -0.25 : 0;
+      gimbalPivot.add(tvcRod);
+    }
+
+    engineHealth = new Array(engineCount).fill(1.0);
+    enableShadows(gimbalPivot);
   }
 
-  const nozzleExitLocal = new Vector3(0, -bellLength, 0);
+  rebuildEngineCluster(spec.engine_count);
 
   // 9. Four Articulated Carbon-Fiber Landing Legs with Hydraulic Actuators
   const legAttachY = -halfL + L * 0.04;
@@ -449,6 +593,8 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   }
 
   enableShadows(root);
+  plasmaSheath.castShadow = false;
+  plasmaSheath.receiveShadow = false;
 
   const _mid = new Vector3();
   const _dir = new Vector3();
@@ -456,6 +602,11 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   const _up = new Vector3(0, 1, 0);
 
   let currentDeploy = 1.0;
+  let currentLoxFrac = 1.0;
+  let currentFuelFrac = 1.0;
+  let currentPresetId = preset.id;
+  let ghostConfig = null;
+  let cutawayActive = false;
 
   function setLegDeploy(deploy01) {
     const d = Math.max(0, Math.min(1, deploy01));
@@ -495,37 +646,142 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
 
   function setMaterialPreset(nextPreset) {
     const p = MATERIAL_PRESETS[nextPreset] ?? MATERIAL_PRESETS.al_li_2195;
+    currentPresetId = p.id;
     const tex = createHullTextures(p.id);
-    hullMat.color.setHex(p.baseColor);
-    hullMat.map = tex.map;
-    hullMat.bumpMap = tex.bumpMap;
-    hullMat.roughnessMap = tex.roughnessMap;
-    hullMat.metalness = p.metalness;
-    hullMat.roughness = p.roughness;
-    hullMat.clearcoat = p.clearcoat;
-    hullMat.clearcoatRoughness = p.clearcoatRoughness;
+    if (!ghostConfig) {
+      hullMat.color.setHex(p.baseColor);
+      hullMat.map = tex.map;
+      hullMat.bumpMap = tex.bumpMap;
+      hullMat.roughnessMap = tex.roughnessMap;
+      hullMat.metalness = p.metalness;
+      hullMat.roughness = p.roughness;
+      hullMat.clearcoat = p.clearcoat;
+      hullMat.clearcoatRoughness = p.clearcoatRoughness;
+      hullMat.needsUpdate = true;
+    }
+  }
+
+  function setAccentColor(colorHex) {
+    accentStripeMat.color.setHex(colorHex);
+    accentStripeMat.emissive.setHex(colorHex);
+    accentStripeMat.emissiveIntensity = 0.55;
+    beaconMat.color.setHex(colorHex);
+    beaconMat.emissive.setHex(colorHex);
+  }
+
+  function setGhostStyle(colorHex = null, opacity = 1.0) {
+    if (colorHex == null || opacity >= 0.99) {
+      ghostConfig = null;
+      const p = MATERIAL_PRESETS[currentPresetId] ?? MATERIAL_PRESETS.al_li_2195;
+      const tex = createHullTextures(p.id);
+      hullMat.color.setHex(p.baseColor);
+      hullMat.map = tex.map;
+      hullMat.bumpMap = tex.bumpMap;
+      hullMat.roughnessMap = tex.roughnessMap;
+      hullMat.emissive.setHex(0x000000);
+      hullMat.emissiveIntensity = 0;
+      hullMat.transparent = cutawayActive;
+      hullMat.opacity = cutawayActive ? 0.24 : 1.0;
+      hullMat.depthWrite = !cutawayActive;
+      hullMat.needsUpdate = true;
+
+      for (const m of [darkCarbonMat, titaniumMat, chromeMat, inconelMat]) {
+        m.transparent = false;
+        m.opacity = 1.0;
+        m.emissive?.setHex(0x000000);
+        m.emissiveIntensity = 0;
+        m.needsUpdate = true;
+      }
+      return;
+    }
+
+    const op = Math.max(0.08, Math.min(0.95, opacity));
+    ghostConfig = { colorHex, opacity: op };
+
+    hullMat.map = null;
+    hullMat.bumpMap = null;
+    hullMat.roughnessMap = null;
+    hullMat.color.setHex(colorHex);
+    hullMat.emissive.setHex(colorHex);
+    hullMat.emissiveIntensity = 0.35;
+    hullMat.transparent = true;
+    hullMat.opacity = op;
+    hullMat.depthWrite = false;
     hullMat.needsUpdate = true;
+
+    for (const m of [darkCarbonMat, titaniumMat, chromeMat, inconelMat]) {
+      m.transparent = true;
+      m.opacity = Math.min(0.92, op + 0.08);
+      m.emissive?.setHex(colorHex);
+      m.emissiveIntensity = 0.24;
+      m.needsUpdate = true;
+    }
+    setAccentColor(colorHex);
   }
 
   function setCutaway(enabled) {
-    internalGroup.visible = Boolean(enabled);
-    hullMat.transparent = Boolean(enabled);
-    hullMat.opacity = enabled ? 0.24 : 1.0;
-    hullMat.depthWrite = !enabled;
-    hullMat.needsUpdate = true;
+    cutawayActive = Boolean(enabled);
+    internalGroup.visible = cutawayActive;
+    if (!ghostConfig) {
+      hullMat.transparent = cutawayActive;
+      hullMat.opacity = cutawayActive ? 0.24 : 1.0;
+      hullMat.depthWrite = !cutawayActive;
+      hullMat.needsUpdate = true;
+    }
   }
 
   function setTankLevels(loxFrac = 1, fuelFrac = 1) {
-    const lf = Math.max(0.001, Math.min(1, loxFrac));
-    const rf = Math.max(0.001, Math.min(1, fuelFrac));
-    loxLiquid.visible = loxFrac > 0.005;
-    rp1Liquid.visible = fuelFrac > 0.005;
+    currentLoxFrac = Math.max(0, Math.min(1, loxFrac));
+    currentFuelFrac = Math.max(0, Math.min(1, fuelFrac));
+    const lf = Math.max(0.001, currentLoxFrac);
+    const rf = Math.max(0.001, currentFuelFrac);
+
+    loxLiquid.visible = currentLoxFrac > 0.005;
+    loxSurface.visible = currentLoxFrac > 0.02 && currentLoxFrac < 0.98;
+    rp1Liquid.visible = currentFuelFrac > 0.005;
+    rp1Surface.visible = currentFuelFrac > 0.02 && currentFuelFrac < 0.98;
+
     const lh = loxMaxH * lf;
     loxLiquid.scale.y = lh;
     loxLiquid.position.y = loxBaseY + lh * 0.5;
+    loxSurface.position.y = loxBaseY + lh;
+
     const rh = rp1MaxH * rf;
     rp1Liquid.scale.y = rh;
     rp1Liquid.position.y = rp1BaseY + rh * 0.5;
+    rp1Surface.position.y = rp1BaseY + rh;
+  }
+
+  function setSlosh(sloshX = 0, sloshY = 0) {
+    const sx = Math.max(-0.45, Math.min(0.45, Number(sloshX) || 0));
+    const sy = Math.max(-0.45, Math.min(0.45, Number(sloshY) || 0));
+    // Tilt top liquid surface planes & offset slightly inside tank radius
+    const tiltZ = -sx * 1.15;
+    const tiltX = -sy * 1.15;
+    loxSurface.rotation.set(tiltX, 0, tiltZ);
+    loxSurface.position.x = sx * tankR * 0.12;
+    loxSurface.position.z = -sy * tankR * 0.12;
+    rp1Surface.rotation.set(tiltX * 0.85, 0, tiltZ * 0.85);
+    rp1Surface.position.x = sx * tankR * 0.10;
+    rp1Surface.position.z = -sy * tankR * 0.10;
+  }
+
+  function setEngineCluster(count = 1) {
+    rebuildEngineCluster(count);
+  }
+
+  function setEngineHealth(healthArray = []) {
+    if (!Array.isArray(healthArray) || healthArray.length === 0) return;
+    for (let i = 0; i < engineUnits.length; i++) {
+      const h = i < healthArray.length ? Math.max(0, Math.min(1, Number(healthArray[i]) || 0)) : 1.0;
+      engineHealth[i] = h;
+      engineUnits[i].health = h;
+      engineUnits[i].bell.material = h < 0.1 ? deadEngineMat : inconelMat;
+      if (h < 0.1) {
+        engineUnits[i].innerMat.emissive.setHex(0x000000);
+        engineUnits[i].innerMat.emissiveIntensity = 0;
+      }
+    }
   }
 
   function setGimbal(pitchRad = 0, yawRad = 0) {
@@ -535,17 +791,44 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   }
 
   function setNozzleTemp(nozzleTempK = 300) {
-    const heat = Math.max(0, Math.min(1, (nozzleTempK - 550) / 1650));
-    if (heat > 0.01) {
-      throatGlowMat.emissive.setRGB(
-        Math.min(1, heat * 1.6),
-        Math.pow(heat, 1.8) * 0.85,
-        Math.pow(heat, 3.2) * 0.45
-      );
-      throatGlowMat.emissiveIntensity = heat * 4.2;
+    const baseHeat = Math.max(0, Math.min(1, (nozzleTempK - 550) / 1650));
+    const failedCount = engineUnits.filter(u => u.health < 0.1).length;
+    const survivorBoost = failedCount > 0 ? 1.18 : 1.0;
+
+    for (const unit of engineUnits) {
+      const heat = unit.health < 0.1 ? 0 : Math.min(1, baseHeat * unit.health * survivorBoost);
+      if (heat > 0.01) {
+        unit.innerMat.emissive.setRGB(
+          Math.min(1, heat * 1.6),
+          Math.pow(heat, 1.8) * 0.85,
+          Math.pow(heat, 3.2) * 0.45
+        );
+        unit.innerMat.emissiveIntensity = heat * 4.4;
+      } else {
+        unit.innerMat.emissive.setHex(0x000000);
+        unit.innerMat.emissiveIntensity = 0;
+      }
+    }
+  }
+
+  function setAeroHeating(hullTempK = 300, mach = 0, dynamicPressurePa = 0, timeS = 0) {
+    const tempHeat = Math.max(0, Math.min(1, (hullTempK - 450) / 950));
+    const flowHeat = Math.max(0, Math.min(1, ((mach - 1.1) * 0.45) * Math.min(1, dynamicPressurePa / 8000)));
+    const intensity = Math.max(tempHeat, flowHeat);
+    plasmaMat.uniforms.uTime.value = timeS;
+    plasmaMat.uniforms.uIntensity.value = intensity;
+    plasmaSheath.visible = intensity > 0.015;
+  }
+
+  function setStructuralStress(stressRatio = 0) {
+    const s = Math.max(0, Math.min(1.5, Number(stressRatio) || 0));
+    if (s > 0.72) {
+      const warn = Math.min(1, (s - 0.72) / 0.28);
+      stressRingMat.emissive.setRGB(1.0, 0.55 * (1 - warn), 0.08);
+      stressRingMat.emissiveIntensity = 0.8 + warn * 2.4;
     } else {
-      throatGlowMat.emissive.setHex(0x000000);
-      throatGlowMat.emissiveIntensity = 0;
+      stressRingMat.emissive.setHex(0x000000);
+      stressRingMat.emissiveIntensity = 0;
     }
   }
 
@@ -560,22 +843,39 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   function updateActuators({
     gimbalRad = [0, 0],
     nozzleTempK = 300,
+    hullTempK = 300,
+    mach = 0,
+    dynamicPressurePa = 0,
+    stressRatio = 0,
     legDeploy = 1,
     loxFraction = 1,
     fuelFraction = 1,
+    sloshXY = null,
+    engineHealth: nextHealth = null,
     rcsTorque = [0, 0, 0],
     timeS = 0
   } = {}) {
     const pitch = Number.isFinite(gimbalRad[0]) ? gimbalRad[0] : 0;
     const yaw = Number.isFinite(gimbalRad[1]) ? gimbalRad[1] : 0;
     setGimbal(pitch, yaw);
+    if (Array.isArray(nextHealth)) {
+      setEngineHealth(nextHealth);
+    }
     setNozzleTemp(nozzleTempK);
+    setAeroHeating(hullTempK, mach, dynamicPressurePa, timeS);
+    setStructuralStress(stressRatio);
 
     if (Math.abs(legDeploy - currentDeploy) > 1e-4) {
       setLegDeploy(legDeploy);
     }
     if (internalGroup.visible) {
       setTankLevels(loxFraction, fuelFraction);
+      if (Array.isArray(sloshXY)) {
+        setSlosh(sloshXY[0], sloshXY[1]);
+      } else {
+        // Gentle inertia slosh coupling even when telemetry omits sloshXY
+        setSlosh(Math.sin(timeS * 3.1) * 0.04, Math.cos(timeS * 2.7) * 0.04);
+      }
     }
 
     const rollCmd = Number.isFinite(rcsTorque[2]) ? Math.max(-1, Math.min(1, rcsTorque[2] / 600)) : 0;
@@ -588,7 +888,30 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
     root.updateMatrixWorld(true);
     outPos.copy(nozzleExitLocal).applyMatrix4(gimbalPivot.matrixWorld);
     outExhaustDir.set(0, -1, 0).transformDirection(gimbalPivot.matrixWorld).normalize();
-    return { position: outPos, exhaustDir: outExhaustDir, exitRadius: engineParts.exitRadius };
+    return { position: outPos, exhaustDir: outExhaustDir, exitRadius: primaryExitRadius };
+  }
+
+  function getEngineNozzlesWorld() {
+    root.updateMatrixWorld(true);
+    const dir = new Vector3(0, -1, 0).transformDirection(gimbalPivot.matrixWorld).normalize();
+    return engineUnits.map(unit => ({
+      index: unit.index,
+      position: unit.exitLocal.clone().applyMatrix4(unit.pivot.matrixWorld),
+      exhaustDir: dir.clone(),
+      exitRadius: unit.exitRadius,
+      health: unit.health
+    }));
+  }
+
+  function getFailedEngineWorldPositions() {
+    root.updateMatrixWorld(true);
+    const failed = [];
+    for (const unit of engineUnits) {
+      if (unit.health < 0.1) {
+        failed.push(unit.exitLocal.clone().applyMatrix4(unit.pivot.matrixWorld));
+      }
+    }
+    return failed;
   }
 
   return {
@@ -596,14 +919,26 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
     spec,
     rcsPods,
     gimbalPivot,
+    plasmaSheath,
     setMaterialPreset,
+    setAccentColor,
+    setGhostStyle,
     setCutaway,
     setLegDeploy,
     setGimbal,
     setNozzleTemp,
+    setAeroHeating,
+    setStructuralStress,
     setGridFinDeflection,
     setTankLevels,
     setPropellantLevels: setTankLevels,
+    setSlosh,
+    setEngineCluster,
+    setEngineHealth,
+    getEngineCount: () => engineCount,
+    getEngineHealth: () => engineHealth.slice(),
+    getEngineNozzlesWorld,
+    getFailedEngineWorldPositions,
     updateActuators,
     getNozzleWorldTransform
   };

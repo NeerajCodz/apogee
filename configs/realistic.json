@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "environment": "Apogee/RealisticRocketLanding-v1",
+  "simulation": {
+    "physics_dt_s": 0.005,
+    "control_substeps": 4,
+    "max_seconds": 60.0
+  },
+  "environment_defaults": {
+    "planet": "earth",
+    "gravity_mps2": 9.80665,
+    "material_preset": "al_li_2195",
+    "propellant_fraction": 0.85,
+    "wind_speed_mps": 4.0,
+    "wind_dir_deg": 45.0,
+    "turbulence": 0.25,
+    "initial_pos_m": [6.0, -4.0, 55.0],
+    "initial_vel_mps": [-1.2, 0.8, -6.0],
+    "initial_tilt_deg": 4.0
+  },
+  "autopilot": {
+    "glideslope_kp": 0.28,
+    "max_descent_speed_mps": 16.0,
+    "braking_margin": 0.42,
+    "flare_alt_m": 4.5,
+    "touchdown_speed_mps": 0.55,
+    "vz_kp": 2.0,
+    "vz_ki": 0.25,
+    "vz_kd": 0.08,
+    "xy_kp": 0.24,
+    "xy_kd": 0.85,
+    "max_lateral_speed_mps": 8.0,
+    "max_tilt_deg": 18.0,
+    "touchdown_max_tilt_deg": 2.2,
+    "wind_ff_gain": 0.85,
+    "att_kp": 1.65,
+    "att_rate_kd": 2.6,
+    "max_slew_rate_radps": 0.42,
+    "roll_kd": 2.5
+  },
+  "training": {
+    "algorithm": "ppo",
+    "device": "cpu",
+    "seed": 42,
+    "total_timesteps": 40000,
+    "mode": "residual",
+    "residual_scale": 0.3,
+    "bc_warmstart_episodes": 0,
+    "bc_epochs": 10,
+    "curriculum": true,
+    "domain_randomization": true,
+    "n_envs": 1,
+    "eval_episodes": 12,
+    "learning_rate": 0.0003,
+    "net_arch": [128, 128]
+  }
+}

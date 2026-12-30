@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from importlib.resources import files
 from typing import Any, ClassVar
 
@@ -10,11 +11,15 @@ import gymnasium as gym
 import mujoco
 import numpy as np
 from apogee_aerodynamics import AerodynamicsModel, AtmosphereModel, WindModel
-from apogee_material import VehicleSpec, build_vehicle_spec
+from apogee_material import VehicleSpec, build_vehicle_spec, get_engine_cluster_preset
 from apogee_physics import (
+    DroneshipMotionModel,
+    DroneshipPose,
     GravityModel,
     MassProperties,
+    PropellantSloshModel,
     PropulsionModel,
+    ThermalAndLoadModel,
     compute_mass_properties,
     sync_mujoco_mass_properties,
 )
@@ -23,6 +28,7 @@ from gymnasium import spaces
 _FOOT_GEOM_NAMES = ("foot_x_pos", "foot_x_neg", "foot_y_pos", "foot_y_neg")
 _FOOT_RADIUS_M = 0.15
 _PAD_RADIUS_M = 14.5
+_PAD_MODES = ("fixed", "droneship")
 _ALLOWED_OPTIONS = {
     "planet",
     "gravity_mps2",
@@ -34,8 +40,26 @@ _ALLOWED_OPTIONS = {
     "velocity",
     "attitude",
     "scenario",
+    "engine_cluster",
+    "engine_out_time_s",
+    "engine_out_index",
+    "pad_mode",
+    "droneship_sea_state",
+    "sensor_noise",
+    "sensor_latency_steps",
+    "enable_slosh",
 }
-_SCENARIOS = ("train", "evaluation", "debug", "windy", "hover_slam")
+_SCENARIOS = (
+    "train",
+    "evaluation",
+    "debug",
+    "windy",
+    "hover_slam",
+    "droneship",
+    "engine_out",
+    "reentry_burn",
+    "sensor_noisy",
+)
 
 
 def _finite_array(value: Any, name: str) -> np.ndarray:
@@ -67,7 +91,7 @@ def _interval(
 
 
 class RealisticRocketLandingEnv(gym.Env):
-    """Realistic 3D booster landing environment with live mass/CoM/inertia, wind, aero, and TVC.
+    """Realistic 3D booster landing environment with live mass/CoM/inertia, slosh, clusters, thermal, wind, and droneship.
 
     Action space (`Box(-1, 1, (4,), float32)`):
       - `action[0]`: throttle command (`<= -0.96` -> MECO cutoff, else `[min_throttle, 1.0]`)
@@ -95,6 +119,14 @@ class RealisticRocketLandingEnv(gym.Env):
         physics_dt_s: float = 0.005,
         control_substeps: int = 4,
         bounds: tuple[float, float, float] = (120.0, -5.0, 250.0),
+        engine_cluster: str | int = "1_engine",
+        engine_out_time_s: float | None = None,
+        engine_out_index: int | None = None,
+        pad_mode: str = "fixed",
+        droneship_sea_state: float = 1.0,
+        sensor_noise: bool = False,
+        sensor_latency_steps: int = 1,
+        enable_slosh: bool = True,
         render_mode: str | None = None,
     ) -> None:
         if render_mode is not None:
@@ -105,6 +137,10 @@ class RealisticRocketLandingEnv(gym.Env):
             raise ValueError("control_substeps must be >= 1")
         if max_seconds <= 0.0 or not math.isfinite(max_seconds):
             raise ValueError("max_seconds must be positive and finite")
+        if pad_mode not in _PAD_MODES:
+            raise ValueError(f"pad_mode must be one of {_PAD_MODES}, got {pad_mode!r}")
+        if sensor_latency_steps < 0:
+            raise ValueError("sensor_latency_steps must be >= 0")
 
         self.physics_dt_s = float(physics_dt_s)
         self.control_substeps = int(control_substeps)
@@ -112,6 +148,7 @@ class RealisticRocketLandingEnv(gym.Env):
         self.max_seconds = float(max_seconds)
         self._horizon_steps = max(1, round(self.max_seconds / self.physics_dt_s))
         self.bounds = tuple(map(float, bounds))
+        self._active_bounds = self.bounds
 
         # Default physics configuration (may be overridden per-episode in reset(options=...))
         self._default_planet = str(planet)
@@ -122,6 +159,18 @@ class RealisticRocketLandingEnv(gym.Env):
             map(float, _finite_array(mean_wind_mps, "mean_wind_mps"))
         )
         self._default_turbulence = float(turbulence_intensity)
+        self._default_engine_cluster = get_engine_cluster_preset(engine_cluster).key
+        self._default_engine_out_time_s = (
+            None if engine_out_time_s is None else float(engine_out_time_s)
+        )
+        self._default_engine_out_index = (
+            None if engine_out_index is None else int(engine_out_index)
+        )
+        self._default_pad_mode = str(pad_mode)
+        self._default_droneship_sea_state = float(droneship_sea_state)
+        self._default_sensor_noise = bool(sensor_noise)
+        self._default_sensor_latency_steps = int(sensor_latency_steps)
+        self._default_enable_slosh = bool(enable_slosh)
 
         # Load MuJoCo model
         xml = (
@@ -134,13 +183,16 @@ class RealisticRocketLandingEnv(gym.Env):
         self.data = mujoco.MjData(self.model)
         self._const_data = mujoco.MjData(self.model)
         self.rocket = self.model.body("rocket").id
+        self._pad_body_id = self.model.body("pad_body").id
+        self._ground_geom_id = self.model.geom("ground").id
         self._foot_geom_ids = tuple(
             self.model.geom(name).id for name in _FOOT_GEOM_NAMES
         )
 
         # Instantiate physics subsystems
         self.vehicle_spec: VehicleSpec = build_vehicle_spec(
-            self._default_material_preset
+            self._default_material_preset,
+            engine_cluster=self._default_engine_cluster,
         )
         self.atmosphere = AtmosphereModel(
             self._default_planet, gravity_override_mps2=self._default_gravity_override
@@ -153,7 +205,14 @@ class RealisticRocketLandingEnv(gym.Env):
             turbulence_intensity=self._default_turbulence,
         )
         self.aerodynamics = AerodynamicsModel(self.vehicle_spec)
-        self.propulsion = PropulsionModel(self.vehicle_spec)
+        self.propulsion = PropulsionModel(
+            self.vehicle_spec, engine_cluster=self._default_engine_cluster
+        )
+        self.slosh = PropellantSloshModel(self.vehicle_spec)
+        self.thermal = ThermalAndLoadModel(self.vehicle_spec)
+        self.droneship = DroneshipMotionModel(
+            sea_state_scale=self._default_droneship_sea_state, seed=0
+        )
 
         # Spaces
         self.action_space = spaces.Box(-1.0, 1.0, (4,), dtype=np.float32)
@@ -174,7 +233,19 @@ class RealisticRocketLandingEnv(gym.Env):
         self.max_angular_speed_rad_s = 0.6
         self.stable_contact_s = 0.6
 
-        # Episode state
+        # Active episode configuration & state
+        self._pad_mode: str = self._default_pad_mode
+        self._pad_pose: DroneshipPose = DroneshipMotionModel.fixed_pose(0.0)
+        self._engine_out_time_s: float | None = self._default_engine_out_time_s
+        self._engine_out_index: int | None = self._default_engine_out_index
+        self._engine_out_triggered: bool = False
+        self._enable_slosh: bool = self._default_enable_slosh
+        self._sensor_noise: bool = self._default_sensor_noise
+        self._sensor_latency_steps: int = self._default_sensor_latency_steps
+        self._sensor_rng: np.random.Generator = np.random.default_rng(0)
+        self._sensor_buffer: deque[np.ndarray] = deque()
+        self._prev_ang_vel_body = np.zeros(3, dtype=np.float64)
+
         self._done = True
         self._steps = 0
         self._settled_s = 0.0
@@ -189,6 +260,31 @@ class RealisticRocketLandingEnv(gym.Env):
         self._last_physics: dict[str, Any] = {}
         self._last_ground_contact_n = 0.0
         self._prev_potential = 0.0
+
+    def inject_engine_out(self, engine_index: int | None = None) -> int:
+        """Fail a rocket engine mid-flight and return the failed engine index."""
+        health = self.propulsion.engine_health
+        if engine_index is None:
+            # Prefer an outer engine (index >= 1) in multi-engine clusters for asymmetric torque
+            outer = [i for i in range(1, len(health)) if health[i]]
+            if outer:
+                idx = outer[0]
+            else:
+                active = [i for i, ok in enumerate(health) if ok]
+                idx = active[0] if active else 0
+        else:
+            idx = int(engine_index)
+        self.propulsion.kill_engine(idx)
+        return idx
+
+    def inject_gust(
+        self,
+        gust_world_mps: tuple[float, float, float] | np.ndarray,
+        *,
+        decay_time_s: float | None = None,
+    ) -> np.ndarray:
+        """Inject an instantaneous 3D crosswind gust impulse into the live wind model."""
+        return self.wind.inject_gust(gust_world_mps, decay_time_s=decay_time_s)
 
     def _rotation_matrix(self) -> np.ndarray:
         return self.data.xmat[self.rocket].reshape(3, 3).copy()
@@ -215,11 +311,14 @@ class RealisticRocketLandingEnv(gym.Env):
         return vel6[3:6].copy(), vel6[0:3].copy()
 
     def _altitude_agl(self) -> float:
-        min_foot_z = min(
-            float(self.data.geom_xpos[gid][2]) - _FOOT_RADIUS_M
-            for gid in self._foot_geom_ids
-        )
-        return max(0.0, min_foot_z)
+        pad_pos = self._pad_pose.position_m
+        pad_up = self._pad_pose.rot_pad_to_world[:, 2]
+        min_clearance = float("inf")
+        for gid in self._foot_geom_ids:
+            foot_center = self.data.geom_xpos[gid]
+            clearance = float(np.dot(foot_center - pad_pos, pad_up)) - _FOOT_RADIUS_M
+            min_clearance = min(min_clearance, clearance)
+        return max(0.0, min_clearance)
 
     def _tilt_rad(self) -> float:
         rot = self._rotation_matrix()
@@ -245,52 +344,17 @@ class RealisticRocketLandingEnv(gym.Env):
             "sea_level_density_kgm3": self.atmosphere.planet.sea_level_density_kgm3,
             "mean_wind_mps": [float(v) for v in self.wind.mean_wind_world_mps],
             "turbulence_intensity": self.wind.turbulence_intensity,
+            "pad_mode": self._pad_mode,
+            "sensor_noise": self._sensor_noise,
         }
 
-    def _build_physics_dict(
-        self,
-        *,
-        mass_props: MassProperties,
-        thrust_n: float,
-        thrust_world: np.ndarray,
-        gimbal_rad: np.ndarray,
-        rcs_torque_body: np.ndarray,
-        wind_world: np.ndarray,
-        drag_world: np.ndarray,
-        gravity_world: np.ndarray,
-        cop_body: np.ndarray,
-        dynamic_pressure_pa: float,
-        air_density_kgm3: float,
-        mach: float,
-        nozzle_temp_k: float,
-        leg_deploy: float,
-        ground_contact_n: float,
-    ) -> dict[str, Any]:
+    def _pad_pose_dict(self) -> dict[str, Any]:
         return {
-            "mass_kg": float(mass_props.total_mass_kg),
-            "propellant_kg": float(mass_props.propellant_mass_kg),
-            "propellant_fraction": float(mass_props.propellant_fraction),
-            "lox_fraction": float(mass_props.lox_fraction),
-            "fuel_fraction": float(mass_props.rp1_fraction),
-            "com_body_m": [float(v) for v in mass_props.com_body_m],
-            "cop_body_m": [float(v) for v in cop_body],
-            "inertia_diag_kgm2": [float(v) for v in mass_props.inertia_diag_kgm2],
-            "thrust_n": float(thrust_n),
-            "thrust_vector_world_n": [float(v) for v in thrust_world],
-            "gimbal_rad": [float(v) for v in gimbal_rad],
-            "rcs_torque_body_nm": [float(v) for v in rcs_torque_body],
-            "wind_world_mps": [float(v) for v in wind_world],
-            "drag_world_n": [float(v) for v in drag_world],
-            "gravity_world_mps2": [float(v) for v in gravity_world],
-            "dynamic_pressure_pa": float(dynamic_pressure_pa),
-            "air_density_kgm3": float(air_density_kgm3),
-            "mach": float(mach),
-            "nozzle_temp_k": float(nozzle_temp_k),
-            "leg_deploy": float(leg_deploy),
-            "ground_contact_n": float(ground_contact_n),
+            "position_m": [float(v) for v in self._pad_pose.position_m],
+            "orientation_wxyz": [float(v) for v in self._pad_pose.orientation_wxyz],
         }
 
-    def _obs(self) -> np.ndarray:
+    def _clean_obs(self) -> np.ndarray:
         pos = self.data.qpos[:3].copy()
         lin_vel, ang_vel = self._body_velocities_world()
         quat = self._canonical_quat()
@@ -319,18 +383,130 @@ class RealisticRocketLandingEnv(gym.Env):
             raise RuntimeError("simulation produced non-finite observation")
         return obs
 
+    def _apply_sensor_model(
+        self, clean_obs: np.ndarray, *, reset: bool = False
+    ) -> np.ndarray:
+        if not self._sensor_noise:
+            return clean_obs
+        noisy = clean_obs.astype(np.float64, copy=True)
+        # Radar/GPS position & velocity noise
+        noisy[0:3] += self._sensor_rng.normal(0.0, 0.12, size=3)
+        noisy[3:6] += self._sensor_rng.normal(0.0, 0.08, size=3)
+        # IMU attitude quaternion perturbation (re-normalized)
+        noisy[6:10] += self._sensor_rng.normal(0.0, 0.004, size=4)
+        q_norm = float(np.linalg.norm(noisy[6:10]))
+        if q_norm > 1e-8:
+            noisy[6:10] /= q_norm
+        else:
+            noisy[6:10] = np.array([1.0, 0.0, 0.0, 0.0])
+        # IMU gyroscope noise
+        noisy[10:13] += self._sensor_rng.normal(0.0, 0.012, size=3)
+        # Radar altimeter & pitot dynamic pressure noise (clamped nonnegative)
+        noisy[20] = max(0.0, noisy[20] + float(self._sensor_rng.normal(0.0, 0.02)))
+        noisy[21] = max(0.0, noisy[21] + float(self._sensor_rng.normal(0.0, 0.10)))
+        noisy[13] = float(np.clip(noisy[13], 0.0, 1.0))
+        noisy_f32 = noisy.astype(np.float32)
+
+        latency = self._sensor_latency_steps
+        if reset or latency <= 0:
+            self._sensor_buffer = deque(
+                [noisy_f32.copy()] * (latency + 1), maxlen=latency + 1
+            )
+            return noisy_f32
+        self._sensor_buffer.append(noisy_f32)
+        return self._sensor_buffer[0].copy()
+
+    def _build_physics_dict(
+        self,
+        *,
+        mass_props: MassProperties,
+        thrust_n: float,
+        thrust_world: np.ndarray,
+        gimbal_rad: np.ndarray,
+        rcs_torque_body: np.ndarray,
+        wind_world: np.ndarray,
+        drag_world: np.ndarray,
+        gravity_world: np.ndarray,
+        cop_body: np.ndarray,
+        dynamic_pressure_pa: float,
+        air_density_kgm3: float,
+        mach: float,
+        nozzle_temp_k: float,
+        leg_deploy: float,
+        ground_contact_n: float,
+        slosh_xy_m: np.ndarray,
+        slosh_force_body_n: np.ndarray,
+        engine_health: list[bool] | tuple[bool, ...],
+        engine_throttles: np.ndarray | tuple[float, ...],
+        chamber_pressure_pa: float,
+        exit_pressure_pa: float,
+        pressure_ratio: float,
+        g_load: float,
+        axial_g: float,
+        lateral_g: float,
+        stress_ratio: float,
+        hull_temp_k: float,
+        aero_heat_flux_w_m2: float,
+        leg_stroke_m: float,
+        sensor_obs: np.ndarray | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "mass_kg": float(mass_props.total_mass_kg),
+            "propellant_kg": float(mass_props.propellant_mass_kg),
+            "propellant_fraction": float(mass_props.propellant_fraction),
+            "lox_fraction": float(mass_props.lox_fraction),
+            "fuel_fraction": float(mass_props.rp1_fraction),
+            "com_body_m": [float(v) for v in mass_props.com_body_m],
+            "cop_body_m": [float(v) for v in cop_body],
+            "inertia_diag_kgm2": [float(v) for v in mass_props.inertia_diag_kgm2],
+            "thrust_n": float(thrust_n),
+            "thrust_vector_world_n": [float(v) for v in thrust_world],
+            "gimbal_rad": [float(v) for v in gimbal_rad],
+            "rcs_torque_body_nm": [float(v) for v in rcs_torque_body],
+            "wind_world_mps": [float(v) for v in wind_world],
+            "drag_world_n": [float(v) for v in drag_world],
+            "gravity_world_mps2": [float(v) for v in gravity_world],
+            "dynamic_pressure_pa": float(dynamic_pressure_pa),
+            "air_density_kgm3": float(air_density_kgm3),
+            "mach": float(mach),
+            "nozzle_temp_k": float(nozzle_temp_k),
+            "leg_deploy": float(leg_deploy),
+            "ground_contact_n": float(ground_contact_n),
+            # Phase 2 extended research-grade physics telemetry
+            "slosh_xy_m": [float(slosh_xy_m[0]), float(slosh_xy_m[1])],
+            "slosh_force_body_n": [float(v) for v in slosh_force_body_n],
+            "engine_health": [bool(h) for h in engine_health],
+            "engine_throttles": [float(u) for u in engine_throttles],
+            "chamber_pressure_pa": float(chamber_pressure_pa),
+            "exit_pressure_pa": float(exit_pressure_pa),
+            "pressure_ratio": float(pressure_ratio),
+            "g_load": float(g_load),
+            "axial_g": float(axial_g),
+            "lateral_g": float(lateral_g),
+            "stress_ratio": float(stress_ratio),
+            "hull_temp_k": float(hull_temp_k),
+            "aero_heat_flux_w_m2": float(aero_heat_flux_w_m2),
+            "leg_stroke_m": float(leg_stroke_m),
+            "pad_pos_m": [float(v) for v in self._pad_pose.position_m],
+            "pad_quat_wxyz": [float(v) for v in self._pad_pose.orientation_wxyz],
+            "pad_vel_mps": [float(v) for v in self._pad_pose.linear_vel_mps],
+        }
+        if sensor_obs is not None:
+            payload["sensor_obs"] = [float(v) for v in sensor_obs]
+        return payload
+
     def _shaping_potential(self) -> float:
-        pos = self.data.qpos[:3]
+        pos = self.data.qpos[:3] - self._pad_pose.position_m
         lin_vel, ang_vel = self._body_velocities_world()
+        rel_vel = lin_vel - self._pad_pose.linear_vel_mps
         alt_agl = self._altitude_agl()
         r_xy = math.hypot(float(pos[0]), float(pos[1]))
         tilt = self._tilt_rad()
 
-        # Glideslope target velocity: smooth approach toward pad center and gentle touchdown
         v_xy_target = np.clip(-0.35 * pos[:2], -8.0, 8.0)
         v_z_target = -min(12.0, 0.28 * alt_agl + 0.6)
         v_target = np.array([v_xy_target[0], v_xy_target[1], v_z_target])
-        vel_err = float(np.linalg.norm(lin_vel - v_target))
+        vel_err = float(np.linalg.norm(rel_vel - v_target))
         ang_rate = float(np.linalg.norm(ang_vel))
 
         return (
@@ -357,22 +533,16 @@ class RealisticRocketLandingEnv(gym.Env):
         planet = opts.get("planet", self._default_planet)
         gravity_override = opts.get("gravity_mps2", self._default_gravity_override)
         material_preset = opts.get("material_preset", self._default_material_preset)
-        prop_frac = float(
-            opts.get("propellant_fraction", self._default_propellant_fraction)
-        )
 
-        # Rebuild vehicle/environment models if preset or gravity changed
-        if material_preset != self.vehicle_spec.material_preset:
-            self.vehicle_spec = build_vehicle_spec(material_preset)
-            self.aerodynamics = AerodynamicsModel(self.vehicle_spec)
-            self.propulsion = PropulsionModel(self.vehicle_spec)
+        # Scenario-specific defaults for Phase 2 features
+        scenario_cluster: str | int = self._default_engine_cluster
+        scenario_pad_mode = self._default_pad_mode
+        scenario_engine_out_t = self._default_engine_out_time_s
+        scenario_engine_out_idx = self._default_engine_out_index
+        scenario_sensor_noise = self._default_sensor_noise
+        scenario_prop_frac = self._default_propellant_fraction
+        initial_hull_temp_k: float | None = None
 
-        self.atmosphere = AtmosphereModel(
-            planet, gravity_override_mps2=gravity_override
-        )
-        self.gravity = GravityModel(planet, gravity_override_mps2=gravity_override)
-
-        # Scenario defaults for initial state and wind
         default_wind = self._default_mean_wind
         default_turb = self._default_turbulence
         if scenario == "debug":
@@ -395,23 +565,106 @@ class RealisticRocketLandingEnv(gym.Env):
             pos_default = ((-10.0, -10.0, 47.2), (10.0, 10.0, 62.2))
             vel_default = ((-3.5, -3.5, -12.0), (3.5, 3.5, -5.0))
             att_default = ((-0.14, -0.14, -0.25), (0.14, 0.14, 0.25))
+        elif scenario == "droneship":
+            scenario_pad_mode = "droneship"
+            pos_default = ((-8.0, -8.0, 47.2), (8.0, 8.0, 60.2))
+            vel_default = ((-2.5, -2.5, -11.0), (2.5, 2.5, -5.0))
+            att_default = ((-0.10, -0.10, -0.15), (0.10, 0.10, 0.15))
+            default_wind = (6.0, -3.0, 0.0)
+            default_turb = 2.0
+        elif scenario == "engine_out":
+            scenario_cluster = "9_engine_octaweb"
+            scenario_engine_out_t = 2.0
+            scenario_engine_out_idx = 1
+            pos_default = ((-6.0, -6.0, 52.2), (6.0, 6.0, 64.2))
+            vel_default = ((-2.0, -2.0, -12.0), (2.0, 2.0, -6.0))
+            att_default = ((-0.08, -0.08, -0.15), (0.08, 0.08, 0.15))
+            default_wind = (4.0, -2.0, 0.0)
+            default_turb = 1.2
+        elif scenario == "reentry_burn":
+            scenario_cluster = "3_engine"
+            scenario_prop_frac = 0.90
+            initial_hull_temp_k = 540.0
+            pos_default = ((-18.0, -18.0, 1100.0), (18.0, 18.0, 1300.0))
+            vel_default = ((-10.0, -10.0, -260.0), (10.0, 10.0, -220.0))
+            att_default = ((-0.06, -0.06, -0.10), (0.06, 0.06, 0.10))
+            default_wind = (6.0, -3.0, 0.0)
+            default_turb = 1.5
+        elif scenario == "sensor_noisy":
+            scenario_sensor_noise = True
+            pos_default = ((-8.0, -8.0, 44.2), (8.0, 8.0, 56.2))
+            vel_default = ((-2.5, -2.5, -10.0), (2.5, 2.5, -4.0))
+            att_default = ((-0.10, -0.10, -0.15), (0.10, 0.10, 0.15))
+            default_wind = (5.0, -3.0, 0.0)
+            default_turb = 1.5
         else:  # "train"
             pos_default = ((-8.0, -8.0, 37.2), (8.0, 8.0, 52.2))
             vel_default = ((-3.0, -3.0, -10.0), (3.0, 3.0, -3.0))
             att_default = ((-0.12, -0.12, -0.2), (0.12, 0.12, 0.2))
 
+        prop_frac = float(opts.get("propellant_fraction", scenario_prop_frac))
+        cluster_key = get_engine_cluster_preset(
+            opts.get("engine_cluster", scenario_cluster)
+        ).key
+        self._pad_mode = str(opts.get("pad_mode", scenario_pad_mode))
+        if self._pad_mode not in _PAD_MODES:
+            raise ValueError(
+                f"pad_mode must be one of {_PAD_MODES}, got {self._pad_mode!r}"
+            )
+        sea_state = float(
+            opts.get("droneship_sea_state", self._default_droneship_sea_state)
+        )
+        eo_time = opts.get("engine_out_time_s", scenario_engine_out_t)
+        self._engine_out_time_s = None if eo_time is None else float(eo_time)
+        eo_idx = opts.get("engine_out_index", scenario_engine_out_idx)
+        self._engine_out_index = None if eo_idx is None else int(eo_idx)
+        self._engine_out_triggered = False
+        self._sensor_noise = bool(opts.get("sensor_noise", scenario_sensor_noise))
+        self._sensor_latency_steps = int(
+            opts.get("sensor_latency_steps", self._default_sensor_latency_steps)
+        )
+        if self._sensor_latency_steps < 0:
+            raise ValueError("sensor_latency_steps must be >= 0")
+        self._enable_slosh = bool(opts.get("enable_slosh", self._default_enable_slosh))
+
+        # Rebuild vehicle/subsystems if material preset or engine cluster changed
+        if (
+            material_preset != self.vehicle_spec.material_preset
+            or cluster_key != self.vehicle_spec.engine_cluster
+        ):
+            self.vehicle_spec = build_vehicle_spec(
+                material_preset, engine_cluster=cluster_key
+            )
+            self.aerodynamics = AerodynamicsModel(self.vehicle_spec)
+            self.propulsion = PropulsionModel(
+                self.vehicle_spec, engine_cluster=cluster_key
+            )
+            self.slosh = PropellantSloshModel(self.vehicle_spec)
+            self.thermal = ThermalAndLoadModel(self.vehicle_spec)
+
+        self.atmosphere = AtmosphereModel(
+            planet, gravity_override_mps2=gravity_override
+        )
+        self.gravity = GravityModel(planet, gravity_override_mps2=gravity_override)
+
         xy_lim, z_lo, z_hi = self.bounds
+        if scenario == "reentry_burn":
+            self._active_bounds = (max(xy_lim, 300.0), z_lo, max(z_hi, 2200.0))
+        else:
+            self._active_bounds = self.bounds
+        b_xy, b_zlo, b_zhi = self._active_bounds
+
         pos_interval = _interval(
             opts.get("position", pos_default),
             "position",
-            (-xy_lim, -xy_lim, z_lo),
-            (xy_lim, xy_lim, z_hi),
+            (-b_xy, -b_xy, b_zlo),
+            (b_xy, b_xy, b_zhi),
         )
         vel_interval = _interval(
             opts.get("velocity", vel_default),
             "velocity",
-            -500.0,
-            500.0,
+            -1200.0,
+            1200.0,
         )
         att_interval = _interval(
             opts.get("attitude", att_default),
@@ -435,8 +688,25 @@ class RealisticRocketLandingEnv(gym.Env):
             turbulence_intensity=turb,
         )
 
+        # Configure stationary pad or moving offshore drone ship
+        if self._pad_mode == "droneship":
+            ds_seed = int(self.np_random.integers(0, 2**31 - 1))
+            self.droneship.reset(seed=ds_seed, sea_state_scale=sea_state)
+            self._pad_pose = self.droneship.pose_at(0.0)
+            self.model.geom_pos[self._ground_geom_id, 2] = -3.0
+        else:
+            self._pad_pose = DroneshipMotionModel.fixed_pose(0.0)
+            self.model.geom_pos[self._ground_geom_id, 2] = -0.10
+
+        sensor_seed = int(self.np_random.integers(0, 2**31 - 1))
+        self._sensor_rng = np.random.default_rng(sensor_seed)
+        self._sensor_buffer.clear()
+
         self._done = True
         mujoco.mj_resetData(self.model, self.data)
+        DroneshipMotionModel.sync_mujoco_mocap(
+            self.model, self.data, self._pad_body_id, self._pad_pose
+        )
         self.data.qpos[:3] = _sample(pos_interval)
         self.data.qvel[:3] = _sample(vel_interval)
         mujoco.mju_euler2Quat(
@@ -444,13 +714,18 @@ class RealisticRocketLandingEnv(gym.Env):
         )
         self.data.xfrc_applied[:] = 0.0
 
-        # Initialize propulsion, mass properties, and MuJoCo inertial parameters
+        # Initialize propulsion, slosh, thermal, mass properties, and MuJoCo inertial parameters
         alt_init = max(0.0, float(self.data.qpos[2]) + self.vehicle_spec.foot_z_m)
         atmo0 = self.atmosphere.sample(alt_init)
         self.propulsion.reset(
             propellant_fraction=prop_frac,
             initial_throttle=0.0,
             ambient_temp_k=atmo0.temperature_k,
+        )
+        self.slosh.reset()
+        self.thermal.reset(
+            ambient_temp_k=atmo0.temperature_k,
+            initial_hull_temp_k=initial_hull_temp_k,
         )
         self._mass_props = compute_mass_properties(
             self.vehicle_spec,
@@ -475,12 +750,14 @@ class RealisticRocketLandingEnv(gym.Env):
         self._leg_deploy = 0.0
         self._prev_action = np.zeros(4, dtype=np.float64)
         self._last_ground_contact_n = 0.0
+        self._prev_ang_vel_body = np.zeros(3, dtype=np.float64)
 
         alt_agl = self._altitude_agl()
         self._update_leg_deploy(alt_agl)
         rot = self._rotation_matrix()
         lin_vel, ang_vel_w = self._body_velocities_world()
         ang_vel_b = rot.T @ ang_vel_w
+        self._prev_ang_vel_body = ang_vel_b.copy()
         wind0 = self.wind.wind_at(alt_agl)
         aero0 = self.aerodynamics.compute(
             vel_world_mps=lin_vel,
@@ -490,6 +767,22 @@ class RealisticRocketLandingEnv(gym.Env):
             atmo=atmo0,
             com_body_m=self._mass_props.com_body_m,
             leg_deploy=self._leg_deploy,
+            sutton_graves_k=self.atmosphere.planet.sutton_graves_k,
+        )
+        airspeed0 = float(np.linalg.norm(aero0.relative_vel_world_mps))
+        thermal0 = self.thermal.step(
+            dt_s=0.0,
+            air_density_kgm3=atmo0.density_kgm3,
+            airspeed_mps=airspeed0,
+            ambient_temp_k=atmo0.temperature_k,
+            throttle=0.0,
+            total_mass_kg=self._mass_props.total_mass_kg,
+            thrust_body_n=np.zeros(3),
+            aero_force_body_n=aero0.force_body_n,
+            bending_torque_body_nm=aero0.torque_body_nm,
+            ground_contact_n=0.0,
+            leg_deploy=self._leg_deploy,
+            sutton_graves_k=self.atmosphere.planet.sutton_graves_k,
         )
         self._last_physics = self._build_physics_dict(
             mass_props=self._mass_props,
@@ -504,17 +797,35 @@ class RealisticRocketLandingEnv(gym.Env):
             dynamic_pressure_pa=aero0.dynamic_pressure_pa,
             air_density_kgm3=atmo0.density_kgm3,
             mach=aero0.mach,
-            nozzle_temp_k=self.propulsion.nozzle_temp_k,
+            nozzle_temp_k=thermal0.nozzle_temp_k,
             leg_deploy=self._leg_deploy,
             ground_contact_n=0.0,
+            slosh_xy_m=np.zeros(2),
+            slosh_force_body_n=np.zeros(3),
+            engine_health=self.propulsion.engine_health,
+            engine_throttles=self.propulsion.engine_throttles,
+            chamber_pressure_pa=self.propulsion.chamber_pressure_pa,
+            exit_pressure_pa=self.propulsion.exit_pressure_pa,
+            pressure_ratio=self.propulsion.pressure_ratio,
+            g_load=thermal0.g_load,
+            axial_g=thermal0.axial_g,
+            lateral_g=thermal0.lateral_g,
+            stress_ratio=thermal0.stress_ratio,
+            hull_temp_k=thermal0.hull_temp_k,
+            aero_heat_flux_w_m2=thermal0.aero_heat_flux_w_m2,
+            leg_stroke_m=thermal0.leg_stroke_m,
         )
+        clean_obs = self._clean_obs()
+        obs = self._apply_sensor_model(clean_obs, reset=True)
+        self._last_physics["sensor_obs"] = [float(v) for v in obs]
+
         self._prev_potential = self._shaping_potential()
-        obs = self._obs()
         self._done = False
         return obs, {
             "outcome": None,
             "time": 0.0,
             "scenario": scenario,
+            "pad": self._pad_pose_dict(),
             "vehicle": self.vehicle_spec.to_metadata(),
             "environment": self._environment_metadata(),
             "physics": dict(self._last_physics),
@@ -523,6 +834,9 @@ class RealisticRocketLandingEnv(gym.Env):
     def _classify(self) -> tuple[str | None, float]:
         leg_pad = False
         support_force = 0.0
+        pad_rot = self._pad_pose.rot_pad_to_world
+        pad_up = pad_rot[:, 2]
+
         for idx, contact in enumerate(self.data.contact[: self.data.ncon]):
             names = {self.model.geom(i).name for i in (contact.geom1, contact.geom2)}
             if "ground" in names or "rocket_body" in names or "rocket_nozzle" in names:
@@ -530,7 +844,8 @@ class RealisticRocketLandingEnv(gym.Env):
                 mujoco.mj_contactForce(self.model, self.data, idx, force)
                 return "crashed", max(0.0, float(force[0]))
             if "pad" in names and any(n.startswith("foot_") for n in names):
-                if abs(float(contact.frame[2])) < 1.0 - 1e-4:
+                normal_align = abs(float(np.dot(contact.frame[:3], pad_up)))
+                if normal_align < 1.0 - 1e-3:
                     return "crashed", support_force
                 leg_pad = True
                 force = np.zeros(6)
@@ -540,17 +855,33 @@ class RealisticRocketLandingEnv(gym.Env):
         if leg_pad:
             pos = self.data.qpos[:3]
             lin_vel, ang_vel = self._body_velocities_world()
-            r_xy = math.hypot(float(pos[0]), float(pos[1]))
-            v_xy = math.hypot(float(lin_vel[0]), float(lin_vel[1]))
-            v_z = abs(float(lin_vel[2]))
-            tilt = self._tilt_rad()
-            ang_speed = float(np.linalg.norm(ang_vel))
+            rot = self._rotation_matrix()
+            rel_pos_pad = pad_rot.T @ (pos - self._pad_pose.position_m)
+            r_xy = math.hypot(float(rel_pos_pad[0]), float(rel_pos_pad[1]))
+
+            # Deck surface velocity directly beneath the rocket footpads
+            foot_world = pos + rot @ np.array(
+                [0.0, 0.0, self.vehicle_spec.foot_z_m], dtype=np.float64
+            )
+            pad_surf_vel = self._pad_pose.linear_vel_mps + np.cross(
+                self._pad_pose.angular_vel_world_radps,
+                foot_world - self._pad_pose.position_m,
+            )
+            v_rel_pad = pad_rot.T @ (lin_vel - pad_surf_vel)
+            v_xy = math.hypot(float(v_rel_pad[0]), float(v_rel_pad[1]))
+            v_z = abs(float(v_rel_pad[2]))
+
+            cos_rel_tilt = min(1.0, max(-1.0, float(np.dot(rot[:, 2], pad_up))))
+            rel_tilt = math.acos(cos_rel_tilt)
+            rel_ang_speed = float(
+                np.linalg.norm(ang_vel - self._pad_pose.angular_vel_world_radps)
+            )
             if (
                 r_xy > _PAD_RADIUS_M
                 or v_xy > self.max_horizontal_speed_m_s
                 or v_z > self.max_vertical_speed_m_s
-                or tilt > self.max_landing_tilt_rad
-                or ang_speed > self.max_angular_speed_rad_s
+                or rel_tilt > self.max_landing_tilt_rad
+                or rel_ang_speed > self.max_angular_speed_rad_s
             ):
                 return "crashed", support_force
 
@@ -570,7 +901,7 @@ class RealisticRocketLandingEnv(gym.Env):
         if self._settled_s >= self.stable_contact_s - 1e-9:
             return "landed", support_force
 
-        xy_lim, z_lo, z_hi = self.bounds
+        xy_lim, z_lo, z_hi = self._active_bounds
         x, y, z = map(float, self.data.qpos[:3])
         if abs(x) > xy_lim or abs(y) > xy_lim or not z_lo <= z <= z_hi:
             return "out_of_bounds", support_force
@@ -594,6 +925,23 @@ class RealisticRocketLandingEnv(gym.Env):
         total_dm_burned = 0.0
 
         for _ in range(self.control_substeps):
+            # Trigger scheduled mid-flight engine failure if configured
+            if (
+                self._engine_out_time_s is not None
+                and not self._engine_out_triggered
+                and float(self.data.time) >= self._engine_out_time_s - 1e-9
+            ):
+                self.inject_engine_out(self._engine_out_index)
+                self._engine_out_triggered = True
+
+            # Advance offshore drone ship mocap deck pose
+            if self._pad_mode == "droneship":
+                t_next = float(self.data.time) + self.physics_dt_s
+                self._pad_pose = self.droneship.pose_at(t_next)
+                DroneshipMotionModel.sync_mujoco_mocap(
+                    self.model, self.data, self._pad_body_id, self._pad_pose
+                )
+
             alt_agl = self._altitude_agl()
             self._update_leg_deploy(alt_agl)
             atmo = self.atmosphere.sample(alt_agl)
@@ -606,6 +954,12 @@ class RealisticRocketLandingEnv(gym.Env):
             rot = self._rotation_matrix()
             lin_vel, ang_vel_w = self._body_velocities_world()
             ang_vel_b = rot.T @ ang_vel_w
+            ang_accel_b = np.clip(
+                (ang_vel_b - self._prev_ang_vel_body) / self.physics_dt_s,
+                -15.0,
+                15.0,
+            )
+            self._prev_ang_vel_body = ang_vel_b.copy()
 
             prop_out = self.propulsion.step(
                 dt_s=self.physics_dt_s,
@@ -618,20 +972,6 @@ class RealisticRocketLandingEnv(gym.Env):
             )
             total_dm_burned += prop_out.dm_burned_kg
 
-            # Conserve mass, CoM, and Moment of Inertia in MuJoCo before integrating
-            self._mass_props = compute_mass_properties(
-                self.vehicle_spec,
-                prop_out.lox_kg,
-                prop_out.rp1_kg,
-            )
-            sync_mujoco_mass_properties(
-                self.model,
-                self.data,
-                self.rocket,
-                self._mass_props,
-                scratch_data=self._const_data,
-            )
-
             aero_out = self.aerodynamics.compute(
                 vel_world_mps=lin_vel,
                 ang_vel_body_radps=ang_vel_b,
@@ -640,11 +980,62 @@ class RealisticRocketLandingEnv(gym.Env):
                 atmo=atmo,
                 com_body_m=self._mass_props.com_body_m,
                 leg_deploy=self._leg_deploy,
+                sutton_graves_k=self.atmosphere.planet.sutton_graves_k,
             )
 
-            # Apply total force & torque (about live CoM xipos) in world coordinates
-            total_force_world = prop_out.thrust_vector_world_n + aero_out.force_world_n
-            total_torque_body = prop_out.total_torque_body_nm + aero_out.torque_body_nm
+            # Update 2-axis propellant slosh & 3D CoM/inertia conservation
+            if self._enable_slosh:
+                proper_accel_b = (
+                    prop_out.thrust_vector_body_n
+                    + aero_out.force_body_n
+                    + np.array([0.0, 0.0, self._last_ground_contact_n])
+                ) / max(1.0, self._mass_props.total_mass_kg)
+                slosh_out = self.slosh.step(
+                    dt_s=self.physics_dt_s,
+                    lox_kg=prop_out.lox_kg,
+                    rp1_kg=prop_out.rp1_kg,
+                    total_mass_kg=self._mass_props.total_mass_kg,
+                    com_z_m=float(self._mass_props.com_body_m[2]),
+                    proper_accel_body_mps2=proper_accel_b,
+                    ang_accel_body_radps2=ang_accel_b,
+                )
+                slosh_xy = slosh_out.slosh_xy_m
+                slosh_force_b = slosh_out.slosh_force_body_n
+                slosh_torque_b = slosh_out.slosh_torque_body_nm
+                self._mass_props = compute_mass_properties(
+                    self.vehicle_spec,
+                    prop_out.lox_kg,
+                    prop_out.rp1_kg,
+                    lox_com_xy_m=slosh_out.lox_com_xy_m,
+                    rp1_com_xy_m=slosh_out.rp1_com_xy_m,
+                )
+            else:
+                slosh_xy = np.zeros(2, dtype=np.float64)
+                slosh_force_b = np.zeros(3, dtype=np.float64)
+                slosh_torque_b = np.zeros(3, dtype=np.float64)
+                self._mass_props = compute_mass_properties(
+                    self.vehicle_spec,
+                    prop_out.lox_kg,
+                    prop_out.rp1_kg,
+                )
+
+            sync_mujoco_mass_properties(
+                self.model,
+                self.data,
+                self.rocket,
+                self._mass_props,
+                scratch_data=self._const_data,
+            )
+
+            # Apply total force & torque (about live 3D CoM xipos) in world coordinates
+            total_force_world = (
+                prop_out.thrust_vector_world_n
+                + aero_out.force_world_n
+                + rot @ slosh_force_b
+            )
+            total_torque_body = (
+                prop_out.total_torque_body_nm + aero_out.torque_body_nm + slosh_torque_b
+            )
             total_torque_world = rot @ total_torque_body
             self.data.xfrc_applied[self.rocket, 0:3] = total_force_world
             self.data.xfrc_applied[self.rocket, 3:6] = total_torque_world
@@ -657,6 +1048,23 @@ class RealisticRocketLandingEnv(gym.Env):
 
             outcome, support_force = self._classify()
             self._last_ground_contact_n = support_force
+
+            airspeed = float(np.linalg.norm(aero_out.relative_vel_world_mps))
+            thermal_out = self.thermal.step(
+                dt_s=self.physics_dt_s,
+                air_density_kgm3=atmo.density_kgm3,
+                airspeed_mps=airspeed,
+                ambient_temp_k=atmo.temperature_k,
+                throttle=prop_out.throttle,
+                total_mass_kg=self._mass_props.total_mass_kg,
+                thrust_body_n=prop_out.thrust_vector_body_n,
+                aero_force_body_n=aero_out.force_body_n,
+                bending_torque_body_nm=total_torque_body,
+                ground_contact_n=support_force,
+                leg_deploy=self._leg_deploy,
+                sutton_graves_k=self.atmosphere.planet.sutton_graves_k,
+            )
+
             self._last_physics = self._build_physics_dict(
                 mass_props=self._mass_props,
                 thrust_n=prop_out.thrust_n,
@@ -670,9 +1078,23 @@ class RealisticRocketLandingEnv(gym.Env):
                 dynamic_pressure_pa=aero_out.dynamic_pressure_pa,
                 air_density_kgm3=atmo.density_kgm3,
                 mach=aero_out.mach,
-                nozzle_temp_k=prop_out.nozzle_temp_k,
+                nozzle_temp_k=thermal_out.nozzle_temp_k,
                 leg_deploy=self._leg_deploy,
                 ground_contact_n=support_force,
+                slosh_xy_m=slosh_xy,
+                slosh_force_body_n=slosh_force_b,
+                engine_health=prop_out.engine_health,
+                engine_throttles=prop_out.per_engine_throttle,
+                chamber_pressure_pa=prop_out.chamber_pressure_pa,
+                exit_pressure_pa=prop_out.exit_pressure_pa,
+                pressure_ratio=prop_out.pressure_ratio,
+                g_load=thermal_out.g_load,
+                axial_g=thermal_out.axial_g,
+                lateral_g=thermal_out.lateral_g,
+                stress_ratio=thermal_out.stress_ratio,
+                hull_temp_k=thermal_out.hull_temp_k,
+                aero_heat_flux_w_m2=thermal_out.aero_heat_flux_w_m2,
+                leg_stroke_m=thermal_out.leg_stroke_m,
             )
             if outcome is not None:
                 break
@@ -684,7 +1106,8 @@ class RealisticRocketLandingEnv(gym.Env):
 
         tilt = self._tilt_rad()
         lin_vel, ang_vel = self._body_velocities_world()
-        pos = self.data.qpos[:3]
+        rel_pos = self.data.qpos[:3] - self._pad_pose.position_m
+        rel_vel = lin_vel - self._pad_pose.linear_vel_mps
         action_delta = float(np.linalg.norm(act - self._prev_action))
         self._prev_action = act.copy()
 
@@ -705,8 +1128,8 @@ class RealisticRocketLandingEnv(gym.Env):
 
         terminal_reward = 0.0
         if outcome == "landed":
-            r_xy = math.hypot(float(pos[0]), float(pos[1]))
-            vz = abs(float(lin_vel[2]))
+            r_xy = math.hypot(float(rel_pos[0]), float(rel_pos[1]))
+            vz = abs(float(rel_vel[2]))
             terminal_reward = (
                 150.0
                 + 30.0 * math.exp(-r_xy / 3.0)
@@ -714,7 +1137,7 @@ class RealisticRocketLandingEnv(gym.Env):
                 + 20.0 * self._mass_props.propellant_fraction
             )
         elif outcome == "crashed":
-            impact_speed = float(np.linalg.norm(lin_vel))
+            impact_speed = float(np.linalg.norm(rel_vel))
             terminal_reward = -100.0 - min(80.0, 3.0 * impact_speed)
         elif outcome == "out_of_bounds":
             terminal_reward = -100.0
@@ -722,12 +1145,16 @@ class RealisticRocketLandingEnv(gym.Env):
             terminal_reward = -40.0
 
         reward = float(dense_reward + terminal_reward)
-        obs = self._obs()
+        clean_obs = self._clean_obs()
+        obs = self._apply_sensor_model(clean_obs, reset=False)
+        self._last_physics["sensor_obs"] = [float(v) for v in obs]
+
         self._done = outcome is not None
         info = {
             "outcome": outcome,
             "time": float(self.data.time),
             "settled_s": float(self._settled_s),
+            "pad": self._pad_pose_dict(),
             "physics": dict(self._last_physics),
             "reward_components": {
                 "dense": float(dense_reward),

@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import numpy as np
+
 from .v1 import TelemetryError
 
 PHYSICS_V2_KEYS: frozenset[str] = frozenset(
@@ -33,6 +35,29 @@ PHYSICS_V2_KEYS: frozenset[str] = frozenset(
     }
 )
 
+PHYSICS_V2_OPTIONAL_KEYS: frozenset[str] = frozenset(
+    {
+        "slosh_xy_m",
+        "slosh_force_body_n",
+        "engine_health",
+        "engine_throttles",
+        "chamber_pressure_pa",
+        "exit_pressure_pa",
+        "pressure_ratio",
+        "g_load",
+        "axial_g",
+        "lateral_g",
+        "stress_ratio",
+        "hull_temp_k",
+        "aero_heat_flux_w_m2",
+        "leg_stroke_m",
+        "pad_pos_m",
+        "pad_quat_wxyz",
+        "pad_vel_mps",
+        "sensor_obs",
+    }
+)
+
 _PHYSICS_VECTORS: dict[str, int] = {
     "com_body_m": 3,
     "cop_body_m": 3,
@@ -45,12 +70,44 @@ _PHYSICS_VECTORS: dict[str, int] = {
     "gravity_world_mps2": 3,
 }
 
+_PHYSICS_OPTIONAL_VECTORS: dict[str, int] = {
+    "slosh_xy_m": 2,
+    "slosh_force_body_n": 3,
+    "pad_pos_m": 3,
+    "pad_quat_wxyz": 4,
+    "pad_vel_mps": 3,
+    "sensor_obs": 22,
+}
+
 _PHYSICS_SCALARS: frozenset[str] = PHYSICS_V2_KEYS - set(_PHYSICS_VECTORS)
 
+_PHYSICS_OPTIONAL_SCALARS: frozenset[str] = (
+    PHYSICS_V2_OPTIONAL_KEYS
+    - set(_PHYSICS_OPTIONAL_VECTORS)
+    - {"engine_health", "engine_throttles"}
+)
 
-def _mapping(value: Any, path: str, keys: set[str]) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != keys:
-        raise TelemetryError(f"{path}: expected exactly {sorted(keys)}")
+
+def _mapping(
+    value: Any,
+    path: str,
+    required_keys: set[str],
+    optional_keys: set[str] | None = None,
+) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TelemetryError(f"{path}: expected a mapping")
+    keys = set(value)
+    allowed = (
+        required_keys if optional_keys is None else (required_keys | optional_keys)
+    )
+    missing = required_keys - keys
+    extra = keys - allowed
+    if missing or extra:
+        raise TelemetryError(
+            f"{path}: expected required {sorted(required_keys)}"
+            + (f" (missing={sorted(missing)})" if missing else "")
+            + (f" (unexpected={sorted(extra)})" if extra else "")
+        )
     return value
 
 
@@ -69,6 +126,23 @@ def _number(value: Any, path: str) -> float:
 def _vector(value: Any, size: int, path: str) -> tuple[float, ...]:
     if not isinstance(value, list) or len(value) != size:
         raise TelemetryError(f"{path}: expected an array of {size} numbers")
+    return tuple(_number(v, f"{path}[{i}]") for i, v in enumerate(value))
+
+
+def _bool_list(value: Any, path: str) -> tuple[bool, ...]:
+    if not isinstance(value, list) or not value:
+        raise TelemetryError(f"{path}: expected a non-empty array of booleans")
+    out: list[bool] = []
+    for i, item in enumerate(value):
+        if not isinstance(item, bool):
+            raise TelemetryError(f"{path}[{i}]: expected a boolean")
+        out.append(item)
+    return tuple(out)
+
+
+def _float_list(value: Any, path: str) -> tuple[float, ...]:
+    if not isinstance(value, list) or not value:
+        raise TelemetryError(f"{path}: expected a non-empty array of numbers")
     return tuple(_number(v, f"{path}[{i}]") for i, v in enumerate(value))
 
 
@@ -127,21 +201,19 @@ def _validate_environment(value: Any, path: str) -> None:
 
 
 def _validate_physics(value: Any, path: str) -> None:
-    phys = _mapping(value, path, set(PHYSICS_V2_KEYS))
+    phys = _mapping(
+        value,
+        path,
+        set(PHYSICS_V2_KEYS),
+        set(PHYSICS_V2_OPTIONAL_KEYS),
+    )
     for key, size in _PHYSICS_VECTORS.items():
         vec = _vector(phys[key], size, f"{path}.{key}")
         if key == "inertia_diag_kgm2" and any(v <= 0.0 for v in vec):
             raise TelemetryError(f"{path}.{key}: inertia components must be positive")
     for key in _PHYSICS_SCALARS:
         num = _number(phys[key], f"{path}.{key}")
-        if (
-            key
-            in (
-                "mass_kg",
-                "nozzle_temp_k",
-            )
-            and num <= 0.0
-        ):
+        if key in ("mass_kg", "nozzle_temp_k") and num <= 0.0:
             raise TelemetryError(f"{path}.{key}: must be positive")
         if (
             key
@@ -163,6 +235,42 @@ def _validate_physics(value: Any, path: str) -> None:
             "leg_deploy",
         ) and not (0.0 <= num <= 1.0 + 1e-9):
             raise TelemetryError(f"{path}.{key}: must lie in [0, 1]")
+
+    # Optional Phase 2 fields: validated strictly whenever present
+    for key, size in _PHYSICS_OPTIONAL_VECTORS.items():
+        if key in phys:
+            vec = _vector(phys[key], size, f"{path}.{key}")
+            if key == "pad_quat_wxyz" and not math.isclose(
+                math.hypot(*vec), 1.0, abs_tol=1e-4, rel_tol=0.0
+            ):
+                raise TelemetryError(f"{path}.{key}: quaternion must have unit length")
+    if "engine_health" in phys:
+        _bool_list(phys["engine_health"], f"{path}.engine_health")
+    if "engine_throttles" in phys:
+        vals = _float_list(phys["engine_throttles"], f"{path}.engine_throttles")
+        if any(not (0.0 <= v <= 1.0 + 1e-9) for v in vals):
+            raise TelemetryError(f"{path}.engine_throttles: values must lie in [0, 1]")
+    for key in _PHYSICS_OPTIONAL_SCALARS:
+        if key not in phys:
+            continue
+        num = _number(phys[key], f"{path}.{key}")
+        if key == "hull_temp_k" and num <= 0.0:
+            raise TelemetryError(f"{path}.{key}: must be positive")
+        if (
+            key
+            in (
+                "chamber_pressure_pa",
+                "exit_pressure_pa",
+                "pressure_ratio",
+                "g_load",
+                "lateral_g",
+                "stress_ratio",
+                "aero_heat_flux_w_m2",
+                "leg_stroke_m",
+            )
+            and num < 0.0
+        ):
+            raise TelemetryError(f"{path}.{key}: must be nonnegative")
 
 
 def parse_recording_v2(value: Any) -> dict[str, Any]:
@@ -200,7 +308,10 @@ def parse_recording_v2(value: Any) -> dict[str, Any]:
     for i, sample_value in enumerate(samples):
         path = f"$.samples[{i}]"
         sample = _mapping(
-            sample_value, path, {"time_s", "rocket", "action", "outcome", "physics"}
+            sample_value,
+            path,
+            {"time_s", "rocket", "action", "outcome", "physics"},
+            {"pad"},
         )
         time_s = _number(sample["time_s"], f"{path}.time_s")
         if time_s < 0.0 or time_s <= previous:
@@ -209,6 +320,8 @@ def parse_recording_v2(value: Any) -> dict[str, Any]:
             )
         previous = time_s
         _pose(sample["rocket"], f"{path}.rocket")
+        if "pad" in sample and sample["pad"] is not None:
+            _pose(sample["pad"], f"{path}.pad")
         if sample["action"] is not None:
             action = _vector(sample["action"], 4, f"{path}.action")
             if any(abs(v) > 1.0 + 1e-6 for v in action):
@@ -227,6 +340,24 @@ def parse_recording_v2(value: Any) -> dict[str, Any]:
     return recording
 
 
+def _serialize_physics_value(value: Any) -> Any:
+    if isinstance(value, np.ndarray):
+        value = value.tolist()
+    if isinstance(value, (list, tuple)):
+        return [bool(x) if isinstance(x, (bool, np.bool_)) else float(x) for x in value]
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    return float(value)
+
+
+def _normalize_quat(orientation_wxyz: Any) -> list[float]:
+    q = [float(v) for v in orientation_wxyz]
+    norm = math.hypot(*q)
+    if norm > 0.0:
+        q = [v / norm for v in q]
+    return q
+
+
 def build_sample_v2(
     *,
     time_s: float,
@@ -235,25 +366,25 @@ def build_sample_v2(
     physics: dict[str, Any],
     action: Any = None,
     outcome: str | None = None,
+    pad: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Construct a JSON-serializable Telemetry v2 sample."""
-    q = [float(v) for v in orientation_wxyz]
-    norm = math.hypot(*q)
-    if norm > 0.0:
-        q = [v / norm for v in q]
-    return {
+    """Construct a JSON-serializable Telemetry v2 sample (with optional moving pad pose)."""
+    sample: dict[str, Any] = {
         "time_s": float(time_s),
         "rocket": {
             "position_m": [float(v) for v in position_m],
-            "orientation_wxyz": q,
+            "orientation_wxyz": _normalize_quat(orientation_wxyz),
         },
         "action": None if action is None else [float(v) for v in action],
         "outcome": outcome,
-        "physics": {
-            k: ([float(x) for x in v] if isinstance(v, (list, tuple)) else float(v))
-            for k, v in physics.items()
-        },
+        "physics": {k: _serialize_physics_value(v) for k, v in physics.items()},
     }
+    if pad is not None:
+        sample["pad"] = {
+            "position_m": [float(v) for v in pad["position_m"]],
+            "orientation_wxyz": _normalize_quat(pad["orientation_wxyz"]),
+        }
+    return sample
 
 
 def build_recording_v2(
@@ -271,7 +402,7 @@ def build_recording_v2(
         "units": "SI",
         "pad": {
             "position_m": [float(v) for v in pad_position_m],
-            "orientation_wxyz": [float(v) for v in pad_orientation_wxyz],
+            "orientation_wxyz": _normalize_quat(pad_orientation_wxyz),
         },
         "vehicle": dict(vehicle),
         "environment": dict(environment),

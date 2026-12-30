@@ -10,8 +10,9 @@ import numpy as np
 import pytest
 
 import apogee.envs  # noqa: F401
-from apogee.telemetry import (
+from apogee.telemetry.v2 import (
     PHYSICS_V2_KEYS,
+    PHYSICS_V2_OPTIONAL_KEYS,
     TelemetryError,
     build_recording_v2,
     build_sample_v2,
@@ -32,7 +33,10 @@ def test_env_registration_spaces_and_determinism() -> None:
             options={"scenario": "windy"},
         )
         assert env.observation_space.contains(obs1)
-        assert set(info1["physics"]) == set(PHYSICS_V2_KEYS)
+        assert set(PHYSICS_V2_KEYS).issubset(set(info1["physics"]))
+        assert set(info1["physics"]).issubset(
+            PHYSICS_V2_KEYS | PHYSICS_V2_OPTIONAL_KEYS
+        )
         assert info1["vehicle"]["material_preset"] == "al_li_2195"
         assert info1["environment"]["planet"] == "earth"
 
@@ -42,7 +46,10 @@ def test_env_registration_spaces_and_determinism() -> None:
                 np.array([0.4, 0.1, -0.05, 0.2], dtype=np.float32)
             )
             assert env.observation_space.contains(o)
-            assert set(info["physics"]) == set(PHYSICS_V2_KEYS)
+            assert set(PHYSICS_V2_KEYS).issubset(set(info["physics"]))
+            assert set(info["physics"]).issubset(
+                PHYSICS_V2_KEYS | PHYSICS_V2_OPTIONAL_KEYS
+            )
             traj1.append(o.copy())
             if term or trunc:
                 break

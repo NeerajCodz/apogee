@@ -7,6 +7,7 @@ await mkdir('dist/ui', { recursive: true });
 
 const files = {
   'pid-debug-v1.json': 'pid-debug-v1.json',
+  'realistic-demo-v2.json': 'realistic-demo-v2.json',
   'node_modules/three/LICENSE': 'three-LICENSE.txt',
   'node_modules/three/build/three.module.js': 'three.module.js',
   'node_modules/three/build/three.core.js': 'three.core.js',

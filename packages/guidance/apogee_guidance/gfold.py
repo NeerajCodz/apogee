@@ -1111,7 +1111,7 @@ class GFOLDGuidance:
         g_ratio = min(1.5, max(0.15, gravity / 9.80665))
         grav_scale = min(1.0, max(0.32, math.sqrt(gravity / 9.80665)))
 
-        if rel_alt <= cfg.flare_alt_m and horiz_dist < 3.0:
+        if rel_alt <= cfg.flare_alt_m and (horiz_dist < 3.0 or low_g_regime):
             # Terminal precision flare: soft vertical landing with well-damped lateral nulling
             phase = "gfold_flare"
             flare_frac = float(np.clip(rel_alt / max(0.5, cfg.flare_alt_m), 0.0, 1.0))
@@ -1125,13 +1125,37 @@ class GFOLDGuidance:
             if horiz_speed > 1.15 and rel_alt > 1.0 and not low_g_regime:
                 target_vz = max(target_vz, -0.35)
             az_cmd = max(0.12 * gravity, gravity + 2.1 * (target_vz - rel_vz))
-            v_xy_cmd = np.clip(
-                -0.25 * max(0.55, math.sqrt(g_ratio)) * rel_pos_xy, -2.5, 2.5
+            flare_vxy_cap = max(
+                0.45, (0.28 * rel_alt + 0.35) * max(0.55, math.sqrt(g_ratio))
             )
-            a_xy_cmd = 0.90 * max(0.25, g_ratio) * (v_xy_cmd - rel_vel_xy) + wind_ff_xy
+            v_xy_cmd = -0.25 * max(0.55, math.sqrt(g_ratio)) * rel_pos_xy
+            v_xy_n = float(np.linalg.norm(v_xy_cmd))
+            if v_xy_n > flare_vxy_cap:
+                v_xy_cmd = v_xy_cmd * (flare_vxy_cap / v_xy_n)
+            a_xy_cmd = 0.88 * max(0.25, g_ratio) * (v_xy_cmd - rel_vel_xy) + wind_ff_xy
+            target_vz_pulse = target_vz
+        elif low_g_regime:
+            # Pulsed low-gravity powered descent (Moon/Mars): gravity-scaled glideslope
+            # keeps attitude timescale separation and arrests lateral drift + slosh cleanly.
+            phase = "gfold_low_g_descent"
+            net_brake = max(0.6, 0.80 * max_accel - gravity)
+            v_brake = math.sqrt(2.0 * 0.42 * net_brake * max(0.0, rel_alt))
+            v_glide = 0.28 * grav_scale * rel_alt + cfg.touchdown_speed_mps
+            target_vz = -min(cfg.max_descent_speed_mps, v_brake, v_glide)
+            target_vz_pulse = target_vz
+            az_cmd = max(0.10 * gravity, gravity + 2.0 * (target_vz - rel_vz))
+            lat_speed_cap = min(
+                8.0, max(1.0, 0.28 * rel_alt + 0.6) * max(0.55, math.sqrt(g_ratio))
+            )
+            v_xy_cmd = -0.25 * max(0.55, math.sqrt(g_ratio)) * rel_pos_xy
+            v_xy_n = float(np.linalg.norm(v_xy_cmd))
+            if v_xy_n > lat_speed_cap:
+                v_xy_cmd = v_xy_cmd * (lat_speed_cap / v_xy_n)
+            a_xy_cmd = 0.85 * max(0.25, g_ratio) * (v_xy_cmd - rel_vel_xy) + wind_ff_xy
         else:
             # Fuel-optimal ZEM/ZEV + terminal-upright polynomial targeting the vertical flare gate
             phase = "gfold_powered_descent"
+            target_vz_pulse = -cfg.touchdown_speed_mps
             z_gate = max(0.0, rel_alt - 0.5 * cfg.flare_alt_m)
             r_gate = np.array([rel_pos_xy[0], rel_pos_xy[1], z_gate], dtype=np.float64)
             vf_des = np.array([0.0, 0.0, -cfg.touchdown_speed_mps], dtype=np.float64)
@@ -1146,18 +1170,9 @@ class GFOLDGuidance:
             # Enforce glide-slope safety & braking envelope on vertical acceleration
             net_brake = max(0.6, 0.80 * max_accel - gravity)
             v_brake = math.sqrt(2.0 * 0.42 * net_brake * max(0.0, rel_alt))
-            v_glide = 0.28 * grav_scale * rel_alt + cfg.touchdown_speed_mps
             tan_gs = math.tan(math.radians(cfg.glide_slope_deg))
-            divert_alt = (
-                0.0
-                if low_g_regime
-                else min(10.0, tan_gs * max(0.0, horiz_dist - 1.2) * 2.6)
-            )
-            target_vz_cap = -min(
-                cfg.max_descent_speed_mps,
-                v_brake,
-                v_glide if low_g_regime else cfg.max_descent_speed_mps,
-            )
+            divert_alt = min(10.0, tan_gs * max(0.0, horiz_dist - 1.2) * 2.6)
+            target_vz_cap = -min(cfg.max_descent_speed_mps, v_brake)
             if rel_alt < divert_alt + 2.0 and divert_alt > 1.0:
                 az_min_safe = gravity + 1.4 * (0.2 - rel_vz)
             elif rel_vz < target_vz_cap:
@@ -1167,28 +1182,16 @@ class GFOLDGuidance:
 
             az_cmd = max(az_min_safe, float(a_net_gfold[2]) + gravity)
 
-            if low_g_regime:
-                lat_speed_cap = min(
-                    6.0, max(1.0, 0.25 * rel_alt + 0.5) * max(0.50, math.sqrt(g_ratio))
-                )
-                v_xy_cmd = -0.24 * max(0.55, math.sqrt(g_ratio)) * rel_pos_xy
-                v_xy_n = float(np.linalg.norm(v_xy_cmd))
-                if v_xy_n > lat_speed_cap:
-                    v_xy_cmd = v_xy_cmd * (lat_speed_cap / v_xy_n)
-                a_xy_cmd = (
-                    0.85 * max(0.25, g_ratio) * (v_xy_cmd - rel_vel_xy) + wind_ff_xy
-                )
-            else:
-                # Blend G-FOLD lateral acceleration with smooth velocity damping so
-                # horizontal speed is cleanly arrested before entering the flare gate.
-                v_xy_guide = np.clip(
-                    -0.25 * max(0.55, math.sqrt(g_ratio)) * rel_pos_xy, -7.5, 7.5
-                )
-                a_xy_damp = 0.85 * max(0.25, g_ratio) * (v_xy_guide - rel_vel_xy)
-                w_gfold = float(np.clip((rel_alt - cfg.flare_alt_m) / 20.0, 0.25, 0.85))
-                a_xy_cmd = (
-                    w_gfold * a_net_gfold[:2] + (1.0 - w_gfold) * a_xy_damp + wind_ff_xy
-                )
+            # Blend G-FOLD lateral acceleration with smooth velocity damping so
+            # horizontal speed is cleanly arrested before entering the flare gate.
+            v_xy_guide = np.clip(
+                -0.25 * max(0.55, math.sqrt(g_ratio)) * rel_pos_xy, -7.5, 7.5
+            )
+            a_xy_damp = 0.85 * max(0.25, g_ratio) * (v_xy_guide - rel_vel_xy)
+            w_gfold = float(np.clip((rel_alt - cfg.flare_alt_m) / 20.0, 0.25, 0.85))
+            a_xy_cmd = (
+                w_gfold * a_net_gfold[:2] + (1.0 - w_gfold) * a_xy_damp + wind_ff_xy
+            )
 
         # Enforce tilt pointing cone constraint
         az_ref = max(az_cmd, gravity)
@@ -1213,13 +1216,6 @@ class GFOLDGuidance:
             thrust_cmd_n = 0.0
             throttle_cmd = -1.0
         elif low_g_regime:
-            target_vz_pulse = -min(
-                cfg.max_descent_speed_mps,
-                max(
-                    cfg.touchdown_speed_mps,
-                    0.28 * grav_scale * rel_alt + cfg.touchdown_speed_mps,
-                ),
-            )
             if self._pulse_engine_on:
                 if (
                     rel_vz > target_vz_pulse + 0.08

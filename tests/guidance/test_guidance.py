@@ -204,6 +204,8 @@ def test_lqr_gain_and_adaptive_mpc_slosh_and_engine_out():
         {"scenario": "debug"},
         {"scenario": "windy"},
         {"scenario": "hover_slam"},
+        {"scenario": "droneship"},
+        {"scenario": "engine_out"},
         {"scenario": "evaluation", "planet": "mars"},
         {"scenario": "evaluation", "planet": "moon"},
     ],

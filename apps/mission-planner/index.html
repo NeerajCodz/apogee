@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · Mission Planner &amp; G-FOLD Trajectory Optimizer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#ffb838" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">G-FOLD MISSION PLANNER</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Sim</a>
+      <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill active" data-app="mission-planner" href="/mission-planner/">Mission Planner</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <span id="backend-badge" class="status-pill offline" title="Guidance solver backend status">
+        <span class="dot"></span>
+        <span id="backend-label">Client G-FOLD Solver</span>
+      </span>
+      <button id="btn-launch-top" class="btn-primary" title="Open this designed mission directly in APOGEE Simulator">Launch in APOGEE Simulator →</button>
+    </div>
+  </header>
+
+  <main class="planner-grid">
+    <!-- Left Column: Interactive Mission Design Panel -->
+    <aside class="panel panel-left" aria-label="Mission Design Parameters">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MISSION PRESETS</h2>
+          <span id="feasibility-pill" class="chip feasible">FEASIBLE</span>
+        </div>
+        <div class="preset-grid">
+          <button class="preset-btn active" data-preset="earth_rtls">Earth RTLS</button>
+          <button class="preset-btn" data-preset="asds_sea">ASDS Drone Ship</button>
+          <button class="preset-btn" data-preset="mars_edl">Mars EDL</button>
+          <button class="preset-btn" data-preset="lunar_pdi">Lunar PDI</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>INITIAL ENTRY STATE</h2>
+          <span id="range-chip" class="mono-dim">40.3 m slant</span>
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-x">Initial Downrange X</label><output id="out-x">+32 m</output></div>
+          <input id="sl-x" type="range" min="-80" max="80" step="1" value="32">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-y">Initial Crossrange Y</label><output id="out-y">-18 m</output></div>
+          <input id="sl-y" type="range" min="-60" max="60" step="1" value="-18">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-alt">Initial Altitude Z</label><output id="out-alt">110 m</output></div>
+          <input id="sl-alt" type="range" min="35" max="240" step="5" value="110">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-speed">Entry Descent Speed</label><output id="out-speed">22.0 m/s</output></div>
+          <input id="sl-speed" type="range" min="6" max="55" step="1" value="22">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-glideslope">Glide-Slope Angle</label><output id="out-glideslope">35°</output></div>
+          <input id="sl-glideslope" type="range" min="15" max="65" step="1" value="35">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>ENVIRONMENT &amp; PAD</h2>
+        </div>
+        <div class="two-col-fields">
+          <div class="field">
+            <label for="mp-planet">Planet</label>
+            <select id="mp-planet">
+              <option value="earth" selected>Earth (9.81 m/s²)</option>
+              <option value="mars">Mars (3.72 m/s²)</option>
+              <option value="moon">Moon (1.62 m/s²)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="mp-pad">Landing Zone</label>
+            <select id="mp-pad">
+              <option value="fixed" selected>Fixed Land Pad</option>
+              <option value="droneship">Offshore ASDS</option>
+            </select>
+          </div>
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-wind">Crosswind Speed</label><output id="out-wind">6.5 m/s</output></div>
+          <input id="sl-wind" type="range" min="0" max="25" step="0.5" value="6.5">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>VEHICLE &amp; PROPULSION</h2>
+        </div>
+        <div class="field">
+          <label for="mp-material">Hull Material</label>
+          <select id="mp-material">
+            <option value="al_li_2195" selected>Al-Li 2195 Alloy (2710 kg/m³)</option>
+            <option value="steel_304l">304L Stainless Steel (8000 kg/m³)</option>
+            <option value="carbon_composite">Carbon-Epoxy Composite (1600 kg/m³)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Engine Cluster</label>
+          <div class="segmented" role="group" aria-label="Engine Cluster">
+            <button class="seg-btn active" data-cluster="1">1 Engine</button>
+            <button class="seg-btn" data-cluster="3">3 Cluster</button>
+            <button class="seg-btn" data-cluster="9">9 Octaweb</button>
+          </div>
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-fuel">Propellant Load</label><output id="out-fuel">68%</output></div>
+          <input id="sl-fuel" type="range" min="15" max="100" step="1" value="68">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>3D CORRIDOR OVERLAYS</h2>
+        </div>
+        <label class="toggle-row"><input id="chk-cone" type="checkbox" checked><span>Glide-Slope Approach Cone</span></label>
+        <label class="toggle-row"><input id="chk-vectors" type="checkbox" checked><span>Optimal Thrust &amp; CoM/CoP Vectors</span></label>
+        <label class="toggle-row"><input id="chk-cutaway" type="checkbox"><span>Propellant Tank X-Ray Cutaway</span></label>
+        <div class="cta-stack">
+          <button id="btn-optimize" class="btn-secondary">Re-Solve G-FOLD Curve</button>
+          <button id="btn-launch-sim" class="btn-primary">Launch in APOGEE Simulator →</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: Live 3D Trajectory Preview -->
+    <section class="viewport-col" aria-label="3D G-FOLD Trajectory Preview">
+      <div class="viewport-stage">
+        <div id="mp-viewport" role="img" aria-label="3D G-FOLD Powered-Descent Trajectory Corridor"></div>
+
+        <div class="hud-top-left">
+          <div class="hud-card">
+            <div class="hud-eyebrow">G-FOLD OPTIMAL GUIDANCE</div>
+            <div id="hud-tgo" class="hud-big">T-GO 00.0 s</div>
+            <div class="hud-meta">
+              <span id="hud-status">MINIMUM-FUEL SOLUTION</span>
+              <span>·</span>
+              <span id="hud-solver-src">CONVEX POLYNOMIAL</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="pfd-pill"><span class="k">DELTA-V</span><strong id="hud-dv">0.0 m/s</strong></div>
+          <div class="pfd-pill"><span class="k">FUEL USED</span><strong id="hud-fuel-used">0 kg</strong></div>
+          <div class="pfd-pill"><span class="k">MARGIN</span><strong id="hud-margin">0%</strong></div>
+          <div class="pfd-pill"><span class="k">PEAK G</span><strong id="hud-peak-g">0.0 g</strong></div>
+        </div>
+
+        <div class="hud-bottom-cam">
+          <button class="cam-pill active" data-cam="overview">Corridor Overview</button>
+          <button class="cam-pill" data-cam="chase">Booster Chase</button>
+          <button class="cam-pill" data-cam="pad">Pad Sightline</button>
+        </div>
+      </div>
+
+      <div class="scrubber-dock">
+        <div class="scrubber-meta">
+          <button id="btn-play" class="btn-mini">Pause</button>
+          <span id="scrub-time" class="mono-dim">T+ 0.00 s / 0.00 s</span>
+          <span id="scrub-state" class="mono-dim">ALT 110.0 m · V 22.0 m/s · THR 0.0 kN</span>
+          <label class="speed-select">
+            <span>Speed</span>
+            <select id="play-speed">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="2">2.0×</option>
+            </select>
+          </label>
+        </div>
+        <input id="scrubber" type="range" min="0" max="1000" value="0" aria-label="Trajectory timeline scrubber">
+      </div>
+    </section>
+
+    <!-- Right Column: Mission Feasibility & SVG Engineering Profile Charts -->
+    <aside class="panel panel-right" aria-label="Mission Feasibility and Engineering Profiles">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MISSION FEASIBILITY SUMMARY</h2>
+          <span id="summary-verdict" class="chip feasible">GO FOR LAUNCH</span>
+        </div>
+        <div class="summary-grid">
+          <div class="sum-cell"><span>DELTA-V BUDGET</span><b id="s-dv">0.0 m/s</b></div>
+          <div class="sum-cell"><span>TIME OF FLIGHT</span><b id="s-tof">0.0 s</b></div>
+          <div class="sum-cell"><span>PROP BURN</span><b id="s-burn">0 kg</b></div>
+          <div class="sum-cell"><span>PROP MARGIN</span><b id="s-margin">0 kg (0%)</b></div>
+          <div class="sum-cell"><span>PEAK G-LOAD</span><b id="s-g">0.00 g</b></div>
+          <div class="sum-cell"><span>MAX-Q DYN PRESS</span><b id="s-maxq">0.00 kPa</b></div>
+        </div>
+        <div class="fuel-bar-wrap">
+          <div class="fuel-bar-top"><span>PROPELLANT RESERVES AT TOUCHDOWN</span><b id="s-reserve-pct">0%</b></div>
+          <div class="bar-track"><div id="bar-reserve" class="bar-fill emerald" style="width:50%"></div></div>
+        </div>
+      </div>
+
+      <div class="panel-section charts-stack">
+        <div class="section-head">
+          <h2>ENGINEERING FLIGHT PROFILES</h2>
+          <span class="mono-dim">G-FOLD OPTIMAL</span>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>ALTITUDE vs DOWNRANGE (GLIDE-SLOPE)</span>
+            <span class="chart-legend"><i class="lg-cyan"></i>Path <i class="lg-amber"></i>Corridor</span>
+          </div>
+          <svg id="svg-alt-range" class="eng-chart" viewBox="0 0 300 105" role="img" aria-label="Altitude versus downrange profile"></svg>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>VELOCITY PROFILE (m/s vs TIME)</span>
+            <span class="chart-legend"><i class="lg-cyan"></i>|V| <i class="lg-emerald"></i>V_z</span>
+          </div>
+          <svg id="svg-vel-time" class="eng-chart" viewBox="0 0 300 96" role="img" aria-label="Velocity versus time profile"></svg>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>THRUST (kN) &amp; G-LOAD (g) vs TIME</span>
+            <span class="chart-legend"><i class="lg-amber"></i>Thrust <i class="lg-violet"></i>G-Load</span>
+          </div>
+          <svg id="svg-thrust-g" class="eng-chart" viewBox="0 0 300 96" role="img" aria-label="Thrust and G-load versus time profile"></svg>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>DYNAMIC PRESSURE MAX-Q (kPa) vs TIME</span>
+            <span class="chart-legend"><i class="lg-crimson"></i>Max-Q</span>
+          </div>
+          <svg id="svg-maxq" class="eng-chart" viewBox="0 0 300 88" role="img" aria-label="Dynamic pressure Max-Q curve"></svg>
+        </div>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

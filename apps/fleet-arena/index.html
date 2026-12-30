@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · Fleet Arena Multi-Policy 3D Comparison</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#3fdcc5" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">FLEET COMPARISON ARENA</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Sim</a>
+      <a class="nav-pill active" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Mission Planner</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <span id="backend-badge" class="status-pill offline" title="Arena comparison backend status">
+        <span class="dot"></span>
+        <span id="backend-label">Standalone Multi-Policy</span>
+      </span>
+      <button id="btn-run-top" class="btn-primary">Run Head-to-Head</button>
+    </div>
+  </header>
+
+  <main class="arena-grid">
+    <!-- Left Column: Scenario, Seed & Competitor Controls -->
+    <aside class="panel panel-left" aria-label="Arena Scenario Configuration">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>ARENA SCENARIO</h2>
+          <span id="scenario-tag" class="mono-dim">WINDY EARTH</span>
+        </div>
+        <div class="scenario-list" role="radiogroup" aria-label="Arena Scenario">
+          <button class="scen-btn active" data-scenario="windy">
+            <strong>Windy Earth Pad</strong>
+            <span>11 m/s crosswind · gusts · 9.81 m/s²</span>
+          </button>
+          <button class="scen-btn" data-scenario="droneship">
+            <strong>Offshore Drone Ship</strong>
+            <span>ASDS ocean heave/pitch · sea breeze</span>
+          </button>
+          <button class="scen-btn" data-scenario="engine_out">
+            <strong>Mid-Flight Engine-Out</strong>
+            <span>3-engine cluster · fault at T+3.5 s</span>
+          </button>
+          <button class="scen-btn" data-scenario="mars">
+            <strong>Mars Entry Descent</strong>
+            <span>3.72 m/s² · thin CO₂ · dust gusts</span>
+          </button>
+          <button class="scen-btn" data-scenario="moon">
+            <strong>Lunar Vacuum Descent</strong>
+            <span>1.62 m/s² · zero drag · high Isp</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MATCH PARAMETERS</h2>
+        </div>
+        <div class="seed-row">
+          <div class="field">
+            <label for="inp-seed">Shared Physics Seed</label>
+            <input id="inp-seed" type="number" min="1" max="99999" value="42">
+          </div>
+          <button id="btn-rand-seed" class="btn-secondary" title="Pick a random seed">Random</button>
+        </div>
+        <div class="two-col-fields">
+          <div class="field">
+            <label for="fa-material">Airframe</label>
+            <select id="fa-material">
+              <option value="al_li_2195" selected>Al-Li 2195</option>
+              <option value="steel_304l">304L Steel</option>
+              <option value="carbon_composite">Carbon</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="fa-cluster">Engines</label>
+            <select id="fa-cluster">
+              <option value="1">1 Single</option>
+              <option value="3" selected>3 Cluster</option>
+              <option value="9">9 Octaweb</option>
+            </select>
+          </div>
+        </div>
+        <button id="btn-run-match" class="btn-primary full-btn">Run Synchronized Comparison</button>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>COMPETING POLICIES</h2>
+          <span class="mono-dim">SAME SEED</span>
+        </div>
+        <label class="policy-toggle">
+          <input id="chk-rl" type="checkbox" checked>
+          <span class="swatch cyan"></span>
+          <span class="p-info"><b>Trained RL (PPO)</b><small>Neural stochastic/deterministic policy</small></span>
+        </label>
+        <label class="policy-toggle">
+          <input id="chk-gfold" type="checkbox" checked>
+          <span class="swatch amber"></span>
+          <span class="p-info"><b>G-FOLD Optimal</b><small>Minimum-fuel convex powered descent</small></span>
+        </label>
+        <label class="policy-toggle">
+          <input id="chk-auto" type="checkbox" checked>
+          <span class="swatch emerald"></span>
+          <span class="p-info"><b>Autopilot (PD-TVC)</b><small>Classical physics-aware feedback</small></span>
+        </label>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>ARENA VISUALS</h2>
+        </div>
+        <label class="toggle-row"><input id="chk-ghost" type="checkbox" checked><span>Translucent Ghost Comparison Mode</span></label>
+        <label class="toggle-row"><input id="chk-trails" type="checkbox" checked><span>Color-Coded 3D Trajectory Trails</span></label>
+        <label class="toggle-row"><input id="chk-plumes" type="checkbox" checked><span>Active Plume &amp; Dust Effects</span></label>
+      </div>
+    </aside>
+
+    <!-- Center Column: Synchronized 3D Multi-Rocket Viewport -->
+    <section class="viewport-col" aria-label="3D Multi-Policy Comparison Arena">
+      <div class="viewport-stage">
+        <div id="fa-viewport" role="img" aria-label="Synchronized 3D Multi-Rocket Policy Comparison"></div>
+
+        <div class="hud-top-left">
+          <div class="hud-card">
+            <div class="hud-eyebrow">SYNCHRONIZED ARENA CLOCK</div>
+            <div id="hud-clock" class="hud-big">T+ 00.00 s</div>
+            <div class="hud-meta">
+              <span id="hud-scen-label">WINDY EARTH PAD</span>
+              <span>·</span>
+              <span id="hud-seed-label">SEED #42</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="live-chip cyan">
+            <span>RL (PPO)</span>
+            <strong id="live-rl">ALT 0.0m · V 0.0</strong>
+          </div>
+          <div class="live-chip amber">
+            <span>G-FOLD</span>
+            <strong id="live-gfold">ALT 0.0m · V 0.0</strong>
+          </div>
+          <div class="live-chip emerald">
+            <span>AUTOPILOT</span>
+            <strong id="live-auto">ALT 0.0m · V 0.0</strong>
+          </div>
+        </div>
+
+        <div class="hud-bottom-cam">
+          <button class="cam-pill active" data-cam="overview">Arena Overview</button>
+          <button class="cam-pill" data-cam="chase">Track Pack</button>
+          <button class="cam-pill" data-cam="pad">Touchdown Cam</button>
+        </div>
+      </div>
+
+      <div class="scrubber-dock">
+        <div class="scrubber-meta">
+          <button id="btn-play" class="btn-mini">Pause</button>
+          <button id="btn-restart" class="btn-mini">Restart</button>
+          <span id="scrub-info" class="mono-dim">Frame 0 / 0</span>
+          <label class="speed-select">
+            <span>Speed</span>
+            <select id="play-speed">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="2">2.0×</option>
+            </select>
+          </label>
+        </div>
+        <input id="scrubber" type="range" min="0" max="1000" value="0" aria-label="Synchronized arena timeline scrubber">
+      </div>
+    </section>
+
+    <!-- Right Column: Live Comparative Scorecard & Head-to-Head Analytics -->
+    <aside class="panel panel-right" aria-label="Comparative Scorecard">
+      <div class="panel-section">
+        <div class="winner-banner" id="winner-banner">
+          <div class="winner-eyebrow">ARENA MISSION SCORE WINNER</div>
+          <div class="winner-row">
+            <strong id="winner-name">COMPUTING…</strong>
+            <span id="winner-score" class="winner-badge">—</span>
+          </div>
+          <div id="winner-detail" class="winner-sub">Evaluating RL vs G-FOLD vs Autopilot on identical physics</div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>COMPARATIVE SCORECARD</h2>
+          <span class="mono-dim">HEAD-TO-HEAD</span>
+        </div>
+        <table class="score-table">
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th class="col-cyan">RL</th>
+              <th class="col-amber">G-FOLD</th>
+              <th class="col-emerald">Auto</th>
+            </tr>
+          </thead>
+          <tbody id="score-tbody">
+            <tr><td>Outcome</td><td id="sc-rl-out">—</td><td id="sc-gfold-out">—</td><td id="sc-auto-out">—</td></tr>
+            <tr><td>TD Error</td><td id="sc-rl-err">—</td><td id="sc-gfold-err">—</td><td id="sc-auto-err">—</td></tr>
+            <tr><td>Fuel Burn</td><td id="sc-rl-fuel">—</td><td id="sc-gfold-fuel">—</td><td id="sc-auto-fuel">—</td></tr>
+            <tr><td>TD Speed</td><td id="sc-rl-spd">—</td><td id="sc-gfold-spd">—</td><td id="sc-auto-spd">—</td></tr>
+            <tr><td>Peak G</td><td id="sc-rl-g">—</td><td id="sc-gfold-g">—</td><td id="sc-auto-g">—</td></tr>
+            <tr><td>Max Tilt</td><td id="sc-rl-tilt">—</td><td id="sc-gfold-tilt">—</td><td id="sc-auto-tilt">—</td></tr>
+            <tr class="score-row"><td>Score</td><td id="sc-rl-score">—</td><td id="sc-gfold-score">—</td><td id="sc-auto-score">—</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>TOUCHDOWN DISPERSION</h2>
+          <span class="mono-dim">15m PAD</span>
+        </div>
+        <svg id="svg-bullseye" class="bullseye-svg" viewBox="-96 -96 192 192" role="img" aria-label="Touchdown dispersion bullseye"></svg>
+      </div>
+
+      <div class="panel-section charts-stack">
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>ALTITUDE DESCENT COMPARISON (m)</span>
+            <span class="chart-legend"><i class="lg-cyan"></i>RL <i class="lg-amber"></i>G-FOLD <i class="lg-emerald"></i>Auto</span>
+          </div>
+          <svg id="svg-alt-cmp" class="eng-chart" viewBox="0 0 300 94" role="img" aria-label="Altitude comparison chart"></svg>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <span>PROPELLANT REMAINING (%)</span>
+            <span class="chart-legend"><i class="lg-cyan"></i>RL <i class="lg-amber"></i>G-FOLD <i class="lg-emerald"></i>Auto</span>
+          </div>
+          <svg id="svg-fuel-cmp" class="eng-chart" viewBox="0 0 300 90" role="img" aria-label="Propellant comparison chart"></svg>
+        </div>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

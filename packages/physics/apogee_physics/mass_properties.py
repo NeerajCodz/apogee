@@ -29,7 +29,9 @@ class MassProperties:
 
 
 def _liquid_column_state(
-    tank: TankSpec, mass_kg: float
+    tank: TankSpec,
+    mass_kg: float,
+    lateral_com_xy_m: tuple[float, float] | np.ndarray = (0.0, 0.0),
 ) -> tuple[float, float, np.ndarray, tuple[float, float, float]]:
     """Return (clamped_mass, fill_height_m, com_body_m, local_diag_inertia)."""
     clamped = float(min(max(mass_kg, 0.0), tank.max_propellant_kg))
@@ -43,11 +45,12 @@ def _liquid_column_state(
     volume_m3 = clamped / tank.density_kg_m3
     fill_height_m = min(volume_m3 / tank.cross_section_m2, tank.height_m)
     z_com = tank.z_bottom_m + 0.5 * fill_height_m
+    cx, cy = float(lateral_com_xy_m[0]), float(lateral_com_xy_m[1])
     local_inertia = solid_cylinder_inertia(clamped, tank.radius_m, fill_height_m)
     return (
         clamped,
         fill_height_m,
-        np.array([0.0, 0.0, z_com], dtype=np.float64),
+        np.array([cx, cy, z_com], dtype=np.float64),
         local_inertia,
     )
 
@@ -56,14 +59,21 @@ def compute_mass_properties(
     spec: VehicleSpec,
     lox_kg: float,
     rp1_kg: float,
+    *,
+    lox_com_xy_m: tuple[float, float] | np.ndarray = (0.0, 0.0),
+    rp1_com_xy_m: tuple[float, float] | np.ndarray = (0.0, 0.0),
 ) -> MassProperties:
-    """Compute exact instantaneous total mass, CoM, and 3x3 inertia tensor.
+    """Compute exact instantaneous total mass, 3D CoM, and 3x3 inertia tensor.
 
     Applies the exact 3D Parallel Axis Theorem across every dry structural
-    component and both draining cryogenic liquid columns (LOX & RP-1).
+    component and both draining/sloshing cryogenic liquid columns (LOX & RP-1).
     """
-    lox_m, lox_h, lox_com, lox_i = _liquid_column_state(spec.lox_tank, lox_kg)
-    rp1_m, rp1_h, rp1_com, rp1_i = _liquid_column_state(spec.rp1_tank, rp1_kg)
+    lox_m, lox_h, lox_com, lox_i = _liquid_column_state(
+        spec.lox_tank, lox_kg, lox_com_xy_m
+    )
+    rp1_m, rp1_h, rp1_com, rp1_i = _liquid_column_state(
+        spec.rp1_tank, rp1_kg, rp1_com_xy_m
+    )
 
     masses: list[float] = []
     coms: list[np.ndarray] = []

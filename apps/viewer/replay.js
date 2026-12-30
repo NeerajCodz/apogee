@@ -2,19 +2,62 @@ import { Quaternion, Vector3 } from 'three';
 
 const outcomes = ['landed', 'crashed', 'out_of_bounds', 'timeout'];
 
+const V2_PHYSICS_SCALARS = [
+  'mass_kg',
+  'propellant_kg',
+  'propellant_fraction',
+  'lox_fraction',
+  'fuel_fraction',
+  'thrust_n',
+  'dynamic_pressure_pa',
+  'air_density_kgm3',
+  'mach',
+  'nozzle_temp_k',
+  'leg_deploy',
+  'ground_contact_n'
+];
+
+const V2_PHYSICS_VECTORS = {
+  com_body_m: 3,
+  cop_body_m: 3,
+  inertia_diag_kgm2: 3,
+  thrust_vector_world_n: 3,
+  gimbal_rad: 2,
+  rcs_torque_body_nm: 3,
+  wind_world_mps: 3,
+  drag_world_n: 3,
+  gravity_world_mps2: 3
+};
+
 function check(test, message) {
   if (!test) throw new TypeError(message);
 }
 
+function isPlainObject(obj) {
+  return Boolean(obj && typeof obj === 'object' && !Array.isArray(obj));
+}
+
 function fields(obj, keys, path) {
-  check(obj && typeof obj === 'object' && !Array.isArray(obj) &&
-    Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj, k)),
-    path + ' must contain exactly ' + keys.join(', '));
+  check(
+    isPlainObject(obj) &&
+    Object.keys(obj).length === keys.length &&
+    keys.every(k => Object.hasOwn(obj, k)),
+    path + ' must contain exactly ' + keys.join(', ')
+  );
+}
+
+function hasRequiredFields(obj, keys, path) {
+  check(
+    isPlainObject(obj) && keys.every(k => Object.hasOwn(obj, k)),
+    path + ' must contain required fields: ' + keys.join(', ')
+  );
 }
 
 function vector(v, n, path) {
-  check(Array.isArray(v) && v.length === n && Array.from(v).every(Number.isFinite),
-    path + ' must have ' + n + ' finite numbers');
+  check(
+    Array.isArray(v) && v.length === n && Array.from(v).every(Number.isFinite),
+    path + ' must have ' + n + ' finite numbers'
+  );
 }
 
 function pose(value, path) {
@@ -35,7 +78,106 @@ function pose(value, path) {
   };
 }
 
+function parsePhysicsV2(phys, path) {
+  check(isPlainObject(phys), path + ' must be an object');
+  const out = {};
+  for (const key of V2_PHYSICS_SCALARS) {
+    check(Object.hasOwn(phys, key) && Number.isFinite(phys[key]),
+      `${path}.${key} must be a finite number`);
+    out[key] = phys[key];
+  }
+  for (const [key, len] of Object.entries(V2_PHYSICS_VECTORS)) {
+    check(Object.hasOwn(phys, key), `${path}.${key} is required`);
+    vector(phys[key], len, `${path}.${key}`);
+    out[key] = phys[key].slice();
+  }
+  return out;
+}
+
+function lerpPhysics(a, b, t) {
+  if (!a) return null;
+  if (!b || t <= 0) return structuredClone(a);
+  if (t >= 1) return structuredClone(b);
+  const out = {};
+  for (const key of V2_PHYSICS_SCALARS) {
+    out[key] = a[key] + (b[key] - a[key]) * t;
+  }
+  for (const [key, len] of Object.entries(V2_PHYSICS_VECTORS)) {
+    const arr = new Array(len);
+    for (let i = 0; i < len; i++) {
+      arr[i] = a[key][i] + (b[key][i] - a[key][i]) * t;
+    }
+    out[key] = arr;
+  }
+  return out;
+}
+
+export function parseSampleV2(sample, path = 'Sample') {
+  hasRequiredFields(sample, ['time_s', 'rocket', 'action', 'outcome', 'physics'], path);
+  check(Number.isFinite(sample.time_s) && sample.time_s >= 0,
+    path + ' needs a nonnegative finite timestamp');
+  if (sample.action !== null) {
+    vector(sample.action, 4, path + '.action');
+    check(sample.action.every(a => Math.abs(a) <= 1.0001), path + ' action outside [-1, 1]');
+  }
+  check(sample.outcome === null || outcomes.includes(sample.outcome),
+    path + ' has an invalid outcome');
+  return {
+    ...pose(sample.rocket, path + '.rocket'),
+    time: sample.time_s,
+    action: sample.action?.slice() ?? null,
+    outcome: sample.outcome,
+    status: sample.outcome ?? 'in progress',
+    physics: parsePhysicsV2(sample.physics, path + '.physics')
+  };
+}
+
 export function recording(data) {
+  check(isPlainObject(data), 'Recording must be a JSON object');
+  if (data.schema_version === 2) {
+    hasRequiredFields(
+      data,
+      ['schema_version', 'frame', 'units', 'pad', 'vehicle', 'environment', 'samples'],
+      'Recording v2'
+    );
+    check(
+      data.frame === 'world_z_up_body_z_thrust_wxyz' && data.units === 'SI',
+      'Expected APOGEE v2 telemetry in SI units, Z up and wxyz'
+    );
+    hasRequiredFields(
+      data.vehicle,
+      ['material_preset', 'hull_length_m', 'hull_radius_m', 'dry_mass_kg', 'max_propellant_kg', 'max_thrust_n'],
+      'Recording v2 vehicle'
+    );
+    hasRequiredFields(data.environment, ['planet'], 'Recording v2 environment');
+    const envGrav = data.environment.gravity_surface_mps2 ?? data.environment.gravity_mps2;
+    check(Number.isFinite(envGrav) && envGrav > 0, 'Recording v2 environment needs positive gravity');
+    const pad = pose(data.pad, 'Pad');
+    check(Array.isArray(data.samples) && data.samples.length > 0, 'No telemetry samples');
+    const frames = Array.from(data.samples, (s, index) => {
+      const path = 'Sample ' + (index + 1);
+      check(
+        Number.isFinite(s?.time_s) && s.time_s >= 0 && (!index || s.time_s > data.samples[index - 1].time_s),
+        path + ' needs a nonnegative, strictly increasing timestamp'
+      );
+      check(
+        s.outcome === null || (index === data.samples.length - 1 && outcomes.includes(s.outcome)),
+        path + ' has an invalid or premature outcome'
+      );
+      return parseSampleV2(s, path);
+    });
+    return {
+      schemaVersion: 2,
+      pad,
+      vehicle: structuredClone(data.vehicle),
+      environment: structuredClone(data.environment),
+      frames,
+      start: frames[0].time,
+      end: frames.at(-1).time
+    };
+  }
+
+  // Strict APOGEE v1 contract (unchanged)
   fields(data, ['schema_version', 'frame', 'units', 'pad', 'samples'], 'Recording');
   check(data.schema_version === 1 && data.frame === 'world_z_up_body_z_thrust_wxyz' &&
     data.units === 'SI', 'Expected APOGEE v1 telemetry in SI units, Z up and wxyz');
@@ -61,7 +203,7 @@ export function recording(data) {
       outcome: s.outcome
     };
   });
-  return { pad, frames, start: frames[0].time, end: frames.at(-1).time };
+  return { schemaVersion: 1, pad, frames, start: frames[0].time, end: frames.at(-1).time };
 }
 
 // Hold discrete fields until the next timestamp, even across uneven intervals.
@@ -78,11 +220,16 @@ export function atTime({ frames, start, end }, time) {
   const a = frames[lo];
   const b = frames[hi] ?? a;
   const t = a === b ? 0 : (time - a.time) / (b.time - a.time);
-  return {
-    index: lo, time,
+  const frame = {
+    index: lo,
+    time,
     position: a.position.clone().lerp(b.position, t),
     rotation: a.rotation.clone().slerp(b.rotation, t),
     action: a.action?.slice() ?? null,
     status: time === end ? a.outcome ?? 'incomplete' : 'in progress'
   };
+  if (a.physics) {
+    frame.physics = lerpPhysics(a.physics, b.physics ?? a.physics, t);
+  }
+  return frame;
 }

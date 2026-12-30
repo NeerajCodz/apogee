@@ -441,12 +441,14 @@ export function createLiveSimulation(initialConfig = {}) {
   function buildEnvMeta() {
     const p = PLANET_PRESETS[cfg.planet] ?? PLANET_PRESETS.earth;
     const rad = (cfg.wind_dir_deg * Math.PI) / 180;
+    const gSurf = Number.isFinite(cfg.gravity_mps2) ? cfg.gravity_mps2 : p.g0;
     return {
       planet: p.id,
-      gravity_mps2: Number.isFinite(cfg.gravity_mps2) ? cfg.gravity_mps2 : p.g0,
+      gravity_surface_mps2: gSurf,
+      gravity_mps2: gSurf,
       air_density_sl_kgm3: p.rho0,
       mean_wind_mps: [Math.cos(rad) * cfg.wind_speed_mps, Math.sin(rad) * cfg.wind_speed_mps, 0],
-      turbulence: cfg.turbulence
+      turbulence_intensity: cfg.turbulence
     };
   }
 

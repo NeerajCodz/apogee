@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Vector3 } from 'three';
+import {
+  SCENARIO_PRESETS,
+  computeMassProperties,
+  computeWindTunnelAnalysis,
+  createLiveSimulation
+} from '@apogee/ui';
 import { recording, atTime } from './replay.js';
 import { createScene } from './scene.js';
 
@@ -11,6 +17,10 @@ const fixture = () => JSON.parse(readFileSync(
 function near(v, expected) {
   assert.ok(v.distanceTo(new Vector3(...expected)) < 1e-8, v.toArray().join(' '));
 }
+
+// ============================================================================
+// EXISTING TELEMETRY V1 CONTRACT TESTS (100% PRESERVED)
+// ============================================================================
 
 test('fixture poses reach the scene in metres, with body +X rotating toward world +Y', () => {
   const data = fixture();
@@ -139,4 +149,99 @@ test('bundled PID episode reaches its recorded touchdown at pad height', () => {
     const bottom = foot.getWorldPosition(new Vector3()).y - foot.geometry.parameters.radius;
     assert.ok(Math.abs(bottom - view.pad.position.y) < 0.001);
   }
+});
+
+// ============================================================================
+// TELEMETRY V2, REALISTIC SCENE, MATERIAL DENSITY & 6-DOF LIVE PHYSICS TESTS
+// ============================================================================
+
+test('material density presets alter dry mass, CoM shift with burn, and inertia tensor', () => {
+  const carbon = computeMassProperties('carbon_composite', 0.6);
+  const alLi = computeMassProperties('al_li_2195', 0.6);
+  const steel = computeMassProperties('steel_304l', 0.6);
+  assert.ok(carbon.dry_mass_kg < alLi.dry_mass_kg);
+  assert.ok(alLi.dry_mass_kg < steel.dry_mass_kg);
+
+  const full = computeMassProperties('al_li_2195', 1.0);
+  const empty = computeMassProperties('al_li_2195', 0.0);
+  assert.ok(full.total_mass_kg > empty.total_mass_kg + 1700);
+  // As upper LOX + lower RP-1 drain, CoM shifts downward toward aft engine/octaweb
+  assert.ok(empty.com_body_m[2] < full.com_body_m[2]);
+  assert.ok(full.inertia_diag_kgm2.every(v => v > 0));
+});
+
+test('standalone 6-DOF live simulation lands across Earth/Mars/Moon and exports valid Telemetry v2', () => {
+  for (const scenarioName of ['nominal', 'mars_landing', 'lunar_hover_slam']) {
+    const sim = createLiveSimulation(SCENARIO_PRESETS[scenarioName]);
+    let res;
+    for (let i = 0; i < 900; i++) {
+      res = sim.step(0.05, 'autopilot');
+      if (res.done) break;
+    }
+    assert.equal(res.outcome, 'landed', `${scenarioName} should land cleanly`);
+    const v2Json = sim.exportRecordingV2();
+    const parsed = recording(v2Json);
+    assert.equal(parsed.schemaVersion, 2);
+    assert.equal(parsed.environment.planet, SCENARIO_PRESETS[scenarioName].planet);
+    assert.ok(parsed.frames.length > 10);
+
+    // Mid-flight physics interpolation
+    const mid = atTime(parsed, (parsed.start + parsed.end) * 0.5);
+    assert.ok(mid.physics && Number.isFinite(mid.physics.mass_kg));
+    assert.ok(mid.physics.propellant_kg < parsed.frames[0].physics.propellant_kg);
+  }
+});
+
+test('scene dynamically mounts realistic 12m v2 booster, material presets, cutaway, and overlays', () => {
+  const sim = createLiveSimulation(SCENARIO_PRESETS.nominal);
+  for (let i = 0; i < 20; i++) sim.step(0.05, 'autopilot');
+  const v2 = recording(sim.exportRecordingV2());
+  const view = createScene();
+  view.load(v2);
+
+  const body = view.rocket.getObjectByName('rocket_body').geometry.parameters;
+  assert.equal(body.height, 12);
+  assert.equal(body.radiusTop, 0.6);
+
+  view.setMaterialPreset('steel_304l');
+  view.setMaterialPreset('carbon_composite');
+  view.setOverlayOptions({ comCop: true, forces: true, cutaway: true, trail: true, particles: true });
+
+  const mid = atTime(v2, v2.end * 0.5);
+  view.show(mid, { stepParticles: true, dt: 0.05 });
+  assert.equal(view.rocket.getObjectByName('propellant_tanks').visible, true);
+
+  // Switching back to v1 restores exact 2m hull geometry
+  view.load(recording(fixture()));
+  const v1Body = view.rocket.getObjectByName('rocket_body').geometry.parameters;
+  assert.equal(v1Body.height, 2);
+  assert.equal(v1Body.radiusTop, 0.25);
+});
+
+test('reject malformed Telemetry v2 recordings cleanly', () => {
+  const sim = createLiveSimulation(SCENARIO_PRESETS.nominal);
+  sim.step(0.05, 'autopilot');
+  const valid = sim.exportRecordingV2();
+
+  for (const mutate of [
+    r => { delete r.vehicle; },
+    r => { delete r.environment; },
+    r => { delete r.samples[0].physics; },
+    r => { r.samples[0].physics.mass_kg = NaN; },
+    r => { r.samples[0].physics.com_body_m = [0, 0]; }
+  ]) {
+    const copy = structuredClone(valid);
+    mutate(copy);
+    assert.throws(() => recording(copy), TypeError, mutate.toString());
+  }
+});
+
+test('wind-tunnel aerodynamic analyzer returns physically consistent drag, lift, margin, and polar sweep', () => {
+  const wtZero = computeWindTunnelAnalysis({ aoa_deg: 0, airspeed_mps: 60, planet: 'earth' });
+  const wtTilt = computeWindTunnelAnalysis({ aoa_deg: 15, airspeed_mps: 60, planet: 'earth' });
+  const wtMoon = computeWindTunnelAnalysis({ aoa_deg: 15, airspeed_mps: 60, planet: 'moon' });
+  assert.ok(wtTilt.drag_n > wtZero.drag_n);
+  assert.ok(Math.abs(wtTilt.lift_n) > Math.abs(wtZero.lift_n));
+  assert.equal(wtMoon.drag_n, 0);
+  assert.equal(wtTilt.polar_sweep.length, 21);
 });

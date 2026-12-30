@@ -3,78 +3,280 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>APOGEE · Flight replay</title>
+  <title>APOGEE · 3D Flight Studio & Replay</title>
   <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./ui/tokens.css">
   <link rel="stylesheet" href="./style.css">
   <script type="importmap">{"imports":{"three":"./three.module.js","@apogee/ui":"./ui/index.js","@apogee/ui/":"./ui/"}}</script>
   <script type="module" src="./main.js"></script>
 </head>
 <body>
-  <header>
-    <h1>
-      <svg viewBox="0 0 40 40" aria-hidden="true">
-        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
-        <path fill="#ff8650" d="m14 34 6-12 6 12-6-3Z"/>
-      </svg>
-      APOGEE
-    </h1>
-    <span class="subtitle">Flight replay</span>
-    <button id="open" disabled>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M3 19V5h7l2 3h9v11Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
-      </svg>
-      Open JSON
-    </button>
-    <input hidden type="file" accept=".json,application/json" id="file">
-  </header>
-  <main>
-    <section class="space" aria-label="Recorded trajectory">
-      <div id="view" role="img" aria-label="3D view of a rocket, its recorded track and a landing pad"></div>
-      <div class="overlay">
-        <div class="source">
-          <span class="label" id="type">Telemetry v1</span>
-          <strong id="name">Loading replay…</strong>
-        </div>
-        <div class="metrics">
-          <span class="label">World position · m</span>
-          <div>X <b id="x">—</b></div>
-          <div>Y <b id="y">—</b></div>
-          <div>Z <b id="z">—</b></div>
-        </div>
-        <svg id="axes" viewBox="-40 -40 80 80" aria-hidden="true">
-          <g stroke="#ff8956"><line/><text>X</text></g>
-          <g stroke="#52e1c6"><line/><text>Y</text></g>
-          <g stroke="#a9cfff"><line/><text>Z</text></g>
+  <header class="topbar">
+    <div class="brand">
+      <h1>
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+          <path fill="#ff7a3d" d="m14 34 6-12 6 12-6-3Z"/>
         </svg>
-        <p class="legend">Recorded path <span>1 m grid · Z up</span></p>
-        <button id="home" disabled>Reset view</button>
+        APOGEE
+      </h1>
+      <div id="app-switcher-slot"></div>
+    </div>
+
+    <div class="mode-switch" role="tablist" aria-label="Operating mode">
+      <button id="mode-live" class="apogee-btn primary" role="tab" aria-selected="true">Live Sim</button>
+      <button id="mode-replay" class="apogee-btn" role="tab" aria-selected="false">Replay</button>
+    </div>
+
+    <div class="header-actions">
+      <span id="backend-pill" class="apogee-pill">Client 6-DOF</span>
+      <button id="open" class="apogee-btn" disabled>Open JSON</button>
+      <button id="export-v2" class="apogee-btn">Export v2</button>
+      <button id="toggle-drawer" class="apogee-btn active" aria-expanded="true">Studio</button>
+      <input hidden type="file" accept=".json,application/json" id="file">
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="viewport-shell" aria-label="3D rocket simulation viewport">
+      <div id="view" role="img" aria-label="3D view of a realistic vertical-landing booster rocket, particle plume, and landing complex"></div>
+
+      <div class="hud-overlay">
+        <div class="hud-top-left">
+          <div class="mission-card">
+            <span class="label" id="type">Live 6-DOF · Telemetry v2</span>
+            <strong id="name">APOGEE Mk-II · Nominal Earth Descent</strong>
+            <div class="badge-row">
+              <span id="status" class="apogee-pill live" role="status">IN FLIGHT</span>
+              <span id="material-badge" class="micro-chip">Al-Li 2195 · 2710 kg/m³</span>
+            </div>
+          </div>
+          <div id="manual-hint" class="manual-hint" hidden>
+            <strong>Manual Flight</strong>
+            <span><kbd>W</kbd>/<kbd>S</kbd> Pitch · <kbd>A</kbd>/<kbd>D</kbd> Yaw · <kbd>Q</kbd>/<kbd>E</kbd> Roll · <kbd>Shift</kbd>/<kbd>Ctrl</kbd> Throttle</span>
+          </div>
+        </div>
+
+        <aside class="telemetry-hud" aria-label="Live telemetry">
+          <div class="hud-section-title">FLIGHT TELEMETRY</div>
+          <div class="hud-grid">
+            <div><span>ALT AGL</span><b id="hud-alt">—</b></div>
+            <div><span>V·VERT</span><b id="hud-vz">—</b></div>
+            <div><span>V·HORIZ</span><b id="hud-vh">—</b></div>
+            <div><span>TILT</span><b id="hud-tilt">—</b></div>
+            <div><span>THRUST</span><b id="hud-thrust">—</b></div>
+            <div><span>TWR</span><b id="hud-twr">—</b></div>
+            <div><span>MASS</span><b id="hud-mass">—</b></div>
+            <div><span>CoM Z</span><b id="hud-com">—</b></div>
+            <div><span>GIMBAL</span><b id="hud-gimbal">—</b></div>
+            <div><span>DYN Q</span><b id="hud-q">—</b></div>
+            <div><span>WIND</span><b id="hud-wind">—</b></div>
+            <div><span>POS X/Y</span><b id="hud-xy">—</b></div>
+          </div>
+
+          <div class="prop-bar-wrap">
+            <div class="prop-bar-head"><span>PROPELLANT (LOX / RP-1)</span><b id="hud-prop">—</b></div>
+            <div class="prop-track">
+              <div id="prop-fill-lox" class="prop-fill lox" style="width:65%"></div>
+              <div id="prop-fill-rp1" class="prop-fill rp1" style="width:65%"></div>
+            </div>
+          </div>
+
+          <div class="spark-row">
+            <div class="spark-card">
+              <span>ALTITUDE (m)</span>
+              <svg id="spark-alt" class="sparkline" aria-hidden="true"></svg>
+            </div>
+            <div class="spark-card">
+              <span>THRUST (kN)</span>
+              <svg id="spark-thrust" class="sparkline" aria-hidden="true"></svg>
+            </div>
+          </div>
+        </aside>
+
+        <div class="hud-bottom-left">
+          <svg id="axes" viewBox="-40 -40 80 80" aria-hidden="true">
+            <g stroke="#ff8956"><line/><text>X</text></g>
+            <g stroke="#38e0a8"><line/><text>Y</text></g>
+            <g stroke="#7cc2ff"><line/><text>Z</text></g>
+          </svg>
+          <div class="quick-bar">
+            <div class="cam-group" role="group" aria-label="Camera modes">
+              <button class="apogee-btn cam-btn active" data-cam="orbit">Orbit</button>
+              <button class="apogee-btn cam-btn" data-cam="chase">Chase</button>
+              <button class="apogee-btn cam-btn" data-cam="pad">Pad Cam</button>
+              <button class="apogee-btn cam-btn" data-cam="engine">Engine</button>
+            </div>
+            <div class="overlay-group" role="group" aria-label="Physics overlays">
+              <button id="ov-com" class="apogee-btn">CoM/CoP</button>
+              <button id="ov-forces" class="apogee-btn">Vectors</button>
+              <button id="ov-cutaway" class="apogee-btn">X-Ray</button>
+              <button id="ov-trail" class="apogee-btn active">Trail</button>
+              <button id="ov-particles" class="apogee-btn active">Particles</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-bottom-right">
+          <button id="home" class="apogee-btn">Reset View</button>
+        </div>
       </div>
+
       <div id="error" hidden>
         <p id="message" role="alert"></p>
-        <button id="dismiss">Dismiss</button>
+        <button id="dismiss" class="apogee-btn">Dismiss</button>
       </div>
     </section>
-    <section class="transport" aria-label="Playback">
-      <div class="readout">
-        <span id="time">0.000 s</span>
-        <span id="frame">—</span>
-        <span id="status" role="status">Loading</span>
+
+    <aside id="studio-drawer" class="studio-drawer" aria-label="Engineering simulation controls">
+      <div class="drawer-section">
+        <h2>Flight Control</h2>
+        <label class="field">
+          <span>Scenario Preset</span>
+          <select id="ctrl-scenario" class="apogee-select">
+            <option value="nominal">Nominal Earth Descent</option>
+            <option value="crosswind">High Crosswind Gusts</option>
+            <option value="offset_approach">Heavy 304L Offset Approach</option>
+            <option value="mars_landing">Martian Thin-Air Entry</option>
+            <option value="lunar_hover_slam">Lunar Vacuum Touchdown</option>
+          </select>
+        </label>
+        <div class="two-col">
+          <label class="field">
+            <span>Guidance Policy</span>
+            <select id="ctrl-policy" class="apogee-select">
+              <option value="autopilot" selected>Physics Autopilot</option>
+              <option value="rl">RL Policy</option>
+              <option value="manual">Manual Flight</option>
+              <option value="random">Random Noise</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Seed</span>
+            <input id="ctrl-seed" class="apogee-input apogee-mono" type="number" value="42" min="0" max="99999">
+          </label>
+        </div>
+        <button id="btn-launch" class="apogee-btn primary full-w">Launch / Apply Config</button>
       </div>
-      <input id="timeline" type="range" min="0" max="10000" value="0" disabled aria-label="Recording time">
-      <div class="row">
-        <button id="toggle" disabled>Play</button>
-        <button id="reset" disabled>Reset</button>
-        <select id="speed" aria-label="Playback speed">
-          <option value=".025">0.025×</option>
-          <option value=".25">0.25×</option>
-          <option value=".5">0.5×</option>
+
+      <div class="drawer-section">
+        <h2>Environment & Atmosphere</h2>
+        <label class="field">
+          <span>Planet Preset</span>
+          <select id="ctrl-planet" class="apogee-select">
+            <option value="earth" selected>Earth (9.81 m/s² · 1.225 kg/m³)</option>
+            <option value="mars">Mars (3.72 m/s² · 0.020 kg/m³)</option>
+            <option value="moon">Moon (1.63 m/s² · Vacuum)</option>
+          </select>
+        </label>
+        <label class="slider-field">
+          <div><span>Gravity</span><b id="val-gravity" class="apogee-mono">9.81 m/s²</b></div>
+          <input id="ctrl-gravity" class="apogee-slider" type="range" min="1.0" max="15.0" step="0.05" value="9.81">
+        </label>
+        <label class="slider-field">
+          <div><span>Wind Speed</span><b id="val-wind" class="apogee-mono">4.0 m/s</b></div>
+          <input id="ctrl-wind" class="apogee-slider" type="range" min="0" max="22" step="0.5" value="4.0">
+        </label>
+        <label class="slider-field">
+          <div><span>Wind Direction</span><b id="val-wind-dir" class="apogee-mono">35°</b></div>
+          <input id="ctrl-wind-dir" class="apogee-slider" type="range" min="0" max="360" step="5" value="35">
+        </label>
+        <label class="slider-field">
+          <div><span>Gust Turbulence</span><b id="val-turb" class="apogee-mono">0.20</b></div>
+          <input id="ctrl-turb" class="apogee-slider" type="range" min="0" max="1.0" step="0.05" value="0.20">
+        </label>
+      </div>
+
+      <div class="drawer-section">
+        <h2>Vehicle & Material Density</h2>
+        <label class="field">
+          <span>Hull Structural Alloy</span>
+          <select id="ctrl-material" class="apogee-select">
+            <option value="al_li_2195" selected>Al-Li 2195 Alloy (2,710 kg/m³)</option>
+            <option value="steel_304l">304L Stainless Steel (8,000 kg/m³)</option>
+            <option value="carbon_composite">Carbon Composite (1,600 kg/m³)</option>
+          </select>
+        </label>
+        <div class="material-readout apogee-mono">
+          <span>Dry Mass: <b id="val-drymass">—</b></span>
+          <span>Max Thrust: <b id="val-maxthrust">—</b></span>
+        </div>
+        <label class="slider-field">
+          <div><span>Propellant Load</span><b id="val-prop" class="apogee-mono">65%</b></div>
+          <input id="ctrl-prop" class="apogee-slider" type="range" min="15" max="100" step="1" value="65">
+        </label>
+        <label class="slider-field">
+          <div><span>Initial Altitude</span><b id="val-alt0" class="apogee-mono">62 m</b></div>
+          <input id="ctrl-alt0" class="apogee-slider" type="range" min="20" max="140" step="2" value="62">
+        </label>
+        <label class="slider-field">
+          <div><span>Lateral Offset</span><b id="val-offset0" class="apogee-mono">7.2 m</b></div>
+          <input id="ctrl-offset0" class="apogee-slider" type="range" min="0" max="30" step="1" value="7">
+        </label>
+        <label class="slider-field">
+          <div><span>Initial Tilt</span><b id="val-tilt0" class="apogee-mono">4.0°</b></div>
+          <input id="ctrl-tilt0" class="apogee-slider" type="range" min="0" max="20" step="0.5" value="4.0">
+        </label>
+      </div>
+
+      <div class="drawer-section">
+        <h2>RL Training & Server</h2>
+        <p id="rl-server-note" class="muted-note">Running standalone 6-DOF engine. Launch <code>python -m apogee.server</code> for live MuJoCo + SB3 RL training.</p>
+        <div id="rl-controls" hidden>
+          <div class="two-col">
+            <label class="field">
+              <span>Algorithm</span>
+              <select id="rl-algo" class="apogee-select">
+                <option value="ppo">PPO</option>
+                <option value="sac">SAC</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Timesteps</span>
+              <input id="rl-steps" class="apogee-input apogee-mono" type="number" value="25000" min="2000" step="5000">
+            </label>
+          </div>
+          <button id="btn-train" class="apogee-btn primary full-w">Start RL Training</button>
+          <div id="rl-progress" class="rl-progress" hidden>
+            <div class="prop-bar-head"><span id="rl-status-label">Training…</span><b id="rl-rate">—</b></div>
+            <svg id="spark-rl" class="sparkline" aria-hidden="true"></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <h2>Sample Recordings</h2>
+        <button id="btn-load-pid-v1" class="apogee-btn full-w">Load Bundled PID v1 Replay</button>
+      </div>
+    </aside>
+  </main>
+
+  <section class="transport" aria-label="Simulation & Replay Transport">
+    <div class="transport-top">
+      <div class="readout apogee-mono">
+        <span id="time">0.000 s</span>
+        <span id="frame">LIVE</span>
+        <span id="action">Throttle —</span>
+      </div>
+      <div class="transport-controls">
+        <button id="toggle" class="apogee-btn primary">Pause</button>
+        <button id="step-once" class="apogee-btn">Step</button>
+        <button id="reset" class="apogee-btn">Reset</button>
+        <select id="speed" class="apogee-select" aria-label="Simulation speed">
+          <option value="0.1">0.1×</option>
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
           <option value="1" selected>1×</option>
           <option value="2">2×</option>
         </select>
-        <span id="action">Throttle —</span>
       </div>
-    </section>
-  </main>
-  <footer><span id="engine">Three.js</span><span>Recorded data · No live physics</span></footer>
+    </div>
+    <input id="timeline" type="range" min="0" max="10000" value="0" hidden aria-label="Recording time">
+  </section>
+
+  <footer>
+    <span id="engine">Three.js</span>
+    <span id="footer-mode">APOGEE Mk-II · 6-DOF Mass/CoM/TVC/Particle Physics</span>
+  </footer>
 </body>
 </html>

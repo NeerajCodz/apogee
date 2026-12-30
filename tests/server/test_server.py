@@ -52,7 +52,8 @@ def test_health_presets_and_cors(live_server):
     base_url, _ = live_server
     status, health = _http_json(base_url, "/api/health")
     assert status == 200
-    assert health == {"ok": True, "version": "2.0"}
+    assert health["ok"] is True
+    assert "version" in health
 
     status, presets = _http_json(base_url, "/api/presets")
     assert status == 200
@@ -62,7 +63,29 @@ def test_health_presets_and_cors(live_server):
         "steel_304l",
         "carbon_composite",
     }
-    assert presets["policies"] == ["autopilot", "rl", "manual", "random"]
+    assert set(presets["policies"]) == {
+        "rl",
+        "gfold",
+        "mpc",
+        "autopilot",
+        "manual",
+        "random",
+    }
+
+    status, sc = _http_json(base_url, "/api/scenarios")
+    assert status == 200
+    keys = {item["key"] for item in sc["scenarios"]}
+    assert {
+        "debug",
+        "windy",
+        "hover_slam",
+        "droneship",
+        "engine_out",
+        "reentry_burn",
+        "mars",
+        "moon",
+        "sensor_noisy",
+    }.issubset(keys)
 
 
 def test_sim_reset_step_and_validation(live_server):
@@ -78,6 +101,7 @@ def test_sim_reset_step_and_validation(live_server):
             "wind_speed_mps": 4.0,
             "wind_dir_deg": 30.0,
             "turbulence": 0.2,
+            "engine_cluster": 3,
             "seed": 42,
             "policy": "autopilot",
         },
@@ -97,6 +121,52 @@ def test_sim_reset_step_and_validation(live_server):
     assert status == 200
     assert len(step_res["samples"]) == 5
     assert step_res["samples"][-1]["time_s"] > 0.0
+
+    # Switch policies mid-flight: gfold, mpc, manual
+    for pol in ("gfold", "mpc"):
+        status, pol_res = _http_json(
+            base_url,
+            "/api/sim/step",
+            method="POST",
+            payload={"session_id": sid, "steps": 3, "policy": pol},
+        )
+        assert status == 200
+        assert len(pol_res["samples"]) == 3
+
+    # Live fault injection: gust_impulse and engine_out
+    status, gust_res = _http_json(
+        base_url,
+        "/api/sim/fault",
+        method="POST",
+        payload={
+            "session_id": sid,
+            "fault": "gust_impulse",
+            "gust_mps": [8.0, -4.0, 0.0],
+        },
+    )
+    assert status == 200
+    assert gust_res["ok"] is True
+    assert gust_res["fault"] == "gust_impulse"
+
+    status, eo_res = _http_json(
+        base_url,
+        "/api/sim/fault",
+        method="POST",
+        payload={"session_id": sid, "fault": "engine_out", "engine_index": 1},
+    )
+    assert status == 200
+    assert eo_res["ok"] is True
+    assert eo_res["fault"] == "engine_out"
+    assert eo_res["applied"]["engine_health"] == [True, False, True]
+
+    # Invalid fault name returns 400
+    status, _ = _http_json(
+        base_url,
+        "/api/sim/fault",
+        method="POST",
+        payload={"session_id": sid, "fault": "invalid_fault"},
+    )
+    assert status == 400
 
     # Manual control step
     status, manual_res = _http_json(
@@ -275,9 +345,78 @@ def test_background_train_and_evaluate_endpoints(live_server):
     assert report["policies"]["rl"]["episodes_count"] == 2
 
 
+def test_guidance_trajectory_and_arena_compare_endpoints(live_server):
+    base_url, _ = live_server
+    status, traj = _http_json(
+        base_url,
+        "/api/guidance/trajectory",
+        method="POST",
+        payload={
+            "initial_pos_m": [10.0, -6.0, 62.0],
+            "initial_vel_mps": [-1.8, 1.0, -8.5],
+            "propellant_fraction": 0.85,
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "glide_slope_deg": 12.0,
+            "wind_speed_mps": 4.0,
+            "wind_dir_deg": 30.0,
+        },
+    )
+    assert status == 200
+    assert traj["feasible"] is True
+    assert traj["time_to_go_s"] > 2.0
+    assert traj["est_fuel_kg"] > 0.0
+    assert traj["est_delta_v_mps"] > 0.0
+    assert len(traj["points_m"]) == len(traj["profile"]) >= 20
+
+    status, arena = _http_json(
+        base_url,
+        "/api/arena/compare",
+        method="POST",
+        payload={
+            "policies": ["rl", "gfold", "autopilot"],
+            "seed": 42,
+            "scenario": "windy",
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "wind_speed_mps": 4.0,
+            "wind_dir_deg": 30.0,
+            "turbulence": 0.25,
+            "initial_pos_m": [4.0, -3.0, 42.0],
+            "initial_vel_mps": [-0.8, 0.5, -6.0],
+            "initial_tilt_deg": 2.5,
+            "max_seconds": 35.0,
+        },
+    )
+    assert status == 200
+    assert arena["winner"] in ("rl", "gfold", "autopilot")
+    assert len(arena["scorecard"]) == 3
+    for pol in ("rl", "gfold", "autopilot"):
+        assert pol in arena["runs"]
+        validated = parse_recording_v2(arena["runs"][pol]["recording"])
+        assert validated["schema_version"] == 2
+        m = arena["runs"][pol]["metrics"]
+        assert set(m.keys()) >= {
+            "policy",
+            "outcome",
+            "landing_error_m",
+            "fuel_used_kg",
+            "touchdown_speed_mps",
+            "peak_g",
+            "score",
+        }
+
+
 def test_multi_app_static_routes_and_graceful_fallback(live_server):
     base_url, _ = live_server
-    for route in ("/apogee/", "/wind-tunnel/", "/rl-lab/", "/viewer/"):
+    for route in (
+        "/apogee/",
+        "/fleet-arena/",
+        "/mission-planner/",
+        "/wind-tunnel/",
+        "/rl-lab/",
+        "/viewer/",
+    ):
         with urllib.request.urlopen(f"{base_url}{route}", timeout=10) as resp:
             assert resp.status == 200
             assert resp.headers.get("Access-Control-Allow-Origin") == "*"

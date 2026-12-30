@@ -1,13 +1,17 @@
-"""Thread-safe HTTP backend server for APOGEE Live Simulation, Wind Tunnel & RL Studio.
+"""Thread-safe HTTP backend server for APOGEE Live Simulation, Guidance, Arena & RL Studio.
 
 Serves:
-- Multi-app static UIs (`/`, `/apogee/`, `/wind-tunnel/`, `/rl-lab/`, `/viewer/`)
+- Multi-app static UIs (`/`, `/apogee/`, `/fleet-arena/`, `/mission-planner/`, `/wind-tunnel/`, `/rl-lab/`, `/viewer/`)
 - `GET  /api/health`
 - `GET  /api/presets`
+- `GET  /api/scenarios`
 - `POST /api/sim/reset`
 - `POST /api/sim/step`
+- `POST /api/sim/fault`
 - `POST /api/sim/rollout`
 - `POST /api/sim/evaluate`
+- `POST /api/guidance/trajectory`
+- `POST /api/arena/compare`
 - `POST /api/train/start`
 - `GET  /api/train/status?job_id=...`
 - `POST /api/wind-tunnel/analyze`
@@ -19,6 +23,7 @@ plus APOGEE's existing project packages.
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import math
 import mimetypes
@@ -40,31 +45,218 @@ from apogee_aerodynamics import (
     AtmosphereModel,
     list_planet_presets,
 )
+from apogee_guidance import AdaptiveMPCController, GFOLDGuidance, plan_trajectory
 from apogee_material import build_vehicle_spec, list_hull_presets
 from apogee_physics import compute_mass_properties
 
 import apogee.envs  # noqa: F401 - ensure Apogee/RealisticRocketLanding-v1 is registered
+from apogee.envs import realistic_rocket as _rr_mod
 from apogee.telemetry.v2 import build_recording_v2, build_sample_v2
 from apogee_control.realistic_controller import (
     ACTION_DIM,
     RealisticAutopilot,
     load_realistic_config,
+    tilt_angle_rad,
 )
 from apogee_control.realistic_train import (
     REALISTIC_ENV_ID,
     RealisticPolicy,
     RealisticTrainConfig,
     evaluate_policy_on_env,
+    find_bundled_checkpoint,
     list_realistic_checkpoints,
     load_realistic_policy,
     train_realistic,
 )
 
-SERVER_VERSION = "2.0"
+SERVER_VERSION = "2.1"
 MAX_REQUEST_BYTES = 1_048_576
 MAX_SESSIONS = 16
 MAX_STEP_BATCH = 250
-SUPPORTED_POLICIES = ("autopilot", "rl", "manual", "random")
+SUPPORTED_POLICIES = ("rl", "gfold", "mpc", "autopilot", "manual", "random")
+SUPPORTED_FAULTS = ("engine_out", "gust_impulse")
+
+SCENARIO_PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "debug",
+        "name": "Calm Pad Descent",
+        "description": "Zero-wind centered vertical descent for baseline verification and tuning.",
+        "defaults": {
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_fraction": 0.85,
+            "wind_speed_mps": 0.0,
+            "wind_dir_deg": 0.0,
+            "turbulence": 0.0,
+            "initial_pos_m": [0.0, 0.0, 44.0],
+            "initial_vel_mps": [0.0, 0.0, -5.0],
+            "initial_tilt_deg": 0.0,
+            "pad_mode": "fixed",
+            "engine_cluster": 1,
+            "sensor_noise": False,
+        },
+    },
+    {
+        "key": "windy",
+        "name": "Crosswind Gust Landing",
+        "description": "Off-axis booster approach with strong crosswind shear and stochastic gusts.",
+        "defaults": {
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_fraction": 0.85,
+            "wind_speed_mps": 8.5,
+            "wind_dir_deg": 35.0,
+            "turbulence": 2.0,
+            "initial_pos_m": [8.0, -6.0, 56.0],
+            "initial_vel_mps": [-1.8, 1.2, -7.5],
+            "initial_tilt_deg": 5.0,
+            "pad_mode": "fixed",
+            "engine_cluster": 3,
+            "sensor_noise": False,
+        },
+    },
+    {
+        "key": "hover_slam",
+        "name": "Hover-Slam Suicide Burn",
+        "description": "High-energy steep descent requiring aggressive late-braking thrust.",
+        "defaults": {
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_fraction": 0.80,
+            "wind_speed_mps": 3.5,
+            "wind_dir_deg": 20.0,
+            "turbulence": 0.5,
+            "initial_pos_m": [7.0, -5.0, 72.0],
+            "initial_vel_mps": [-1.5, 1.0, -16.5],
+            "initial_tilt_deg": 4.0,
+            "pad_mode": "fixed",
+            "engine_cluster": 3,
+            "sensor_noise": False,
+        },
+    },
+    {
+        "key": "droneship",
+        "name": "Offshore Drone Ship (ASDS)",
+        "description": "Autonomous ocean barge landing with multi-harmonic swell heave, pitch, and roll.",
+        "defaults": {
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_fraction": 0.85,
+            "wind_speed_mps": 6.5,
+            "wind_dir_deg": 60.0,
+            "turbulence": 1.2,
+            "initial_pos_m": [7.0, -5.0, 58.0],
+            "initial_vel_mps": [-1.5, 1.0, -7.0],
+            "initial_tilt_deg": 4.0,
+            "pad_mode": "droneship",
+            "engine_cluster": 3,
+            "sensor_noise": False,
+        },
+    },
+    {
+        "key": "engine_out",
+        "name": "Mid-Flight Engine-Out Recovery",
+        "description": "Multi-engine Octaweb descent with an off-center engine failure mid-burn.",
+        "defaults": {
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_fraction": 0.88,
+            "wind_speed_mps": 4.5,
+            "wind_dir_deg": 40.0,
+            "turbulence": 0.6,
+            "initial_pos_m": [6.0, -4.0, 60.0],
+            "initial_vel_mps": [-1.2, 0.8, -8.0],
+            "initial_tilt_deg": 3.5,
+            "pad_mode": "fixed",
+            "engine_cluster": 9,
+            "engine_out_time_s": 2.5,
+            "sensor_noise": False,
+        },
+    },
+    {
+        "key": "reentry_burn",
+        "name": "High-Altitude Reentry Burn",
+        "description": "High-speed upper-atmosphere entry burn with elevated dynamic pressure and aero-heating.",
+        "defaults": {
+            "planet": "earth",
+            "material_preset": "steel_304l",
+            "propellant_fraction": 0.90,
+            "wind_speed_mps": 6.0,
+            "wind_dir_deg": 15.0,
+            "turbulence": 1.0,
+            "initial_pos_m": [14.0, -8.0, 115.0],
+            "initial_vel_mps": [-4.0, 2.0, -28.0],
+            "initial_tilt_deg": 6.0,
+            "pad_mode": "fixed",
+            "engine_cluster": 9,
+            "sensor_noise": False,
+        },
+    },
+    {
+        "key": "mars",
+        "name": "Mars Powered Descent",
+        "description": "Thin CO2 atmosphere and 3.72 m/s^2 gravity requiring pulsed propulsive landing.",
+        "defaults": {
+            "planet": "mars",
+            "material_preset": "carbon_composite",
+            "propellant_fraction": 0.85,
+            "wind_speed_mps": 5.0,
+            "wind_dir_deg": 90.0,
+            "turbulence": 0.4,
+            "initial_pos_m": [6.0, -4.0, 55.0],
+            "initial_vel_mps": [-1.0, 0.8, -6.5],
+            "initial_tilt_deg": 3.0,
+            "pad_mode": "fixed",
+            "engine_cluster": 3,
+            "sensor_noise": False,
+        },
+    },
+    {
+        "key": "moon",
+        "name": "Lunar Vacuum Landing",
+        "description": "Zero-atmosphere 1.625 m/s^2 gravity requiring precision pulsed descent.",
+        "defaults": {
+            "planet": "moon",
+            "material_preset": "carbon_composite",
+            "propellant_fraction": 0.82,
+            "wind_speed_mps": 0.0,
+            "wind_dir_deg": 0.0,
+            "turbulence": 0.0,
+            "initial_pos_m": [5.0, -4.0, 52.0],
+            "initial_vel_mps": [-0.8, 0.6, -5.0],
+            "initial_tilt_deg": 2.5,
+            "pad_mode": "fixed",
+            "engine_cluster": 1,
+            "sensor_noise": False,
+        },
+    },
+    {
+        "key": "sensor_noisy",
+        "name": "Noisy IMU & Radar Altimeter",
+        "description": "Crosswind landing with realistic IMU gyroscope/accelerometer noise and radar latency.",
+        "defaults": {
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_fraction": 0.85,
+            "wind_speed_mps": 5.0,
+            "wind_dir_deg": 50.0,
+            "turbulence": 0.8,
+            "initial_pos_m": [6.0, -5.0, 55.0],
+            "initial_vel_mps": [-1.2, 0.9, -6.5],
+            "initial_tilt_deg": 4.0,
+            "pad_mode": "fixed",
+            "engine_cluster": 3,
+            "sensor_noise": True,
+        },
+    },
+)
+
+_SCENARIO_BY_KEY: dict[str, dict[str, Any]] = {s["key"]: s for s in SCENARIO_PRESETS}
+
+
+def list_scenarios() -> list[dict[str, Any]]:
+    """Return all supported Phase 2 simulation scenarios with descriptions and defaults."""
+    return [dict(s) for s in SCENARIO_PRESETS]
 
 
 def _repo_root() -> Path:
@@ -100,7 +292,14 @@ def _parse_reset_payload(
     payload: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Validate reset/rollout parameters and return (env_kwargs, reset_options)."""
-    defaults = load_realistic_config().get("environment_defaults", {})
+    defaults = dict(load_realistic_config().get("environment_defaults", {}))
+    scenario_key = payload.get("scenario")
+    if scenario_key is not None:
+        scenario_str = str(scenario_key).lower()
+        if scenario_str in _SCENARIO_BY_KEY:
+            defaults.update(_SCENARIO_BY_KEY[scenario_str]["defaults"])
+    else:
+        scenario_str = None
 
     planet = str(payload.get("planet", defaults.get("planet", "earth")))
     material_preset = str(
@@ -190,8 +389,14 @@ def _parse_reset_payload(
         t_rad = math.radians(float(defaults.get("initial_tilt_deg", 4.0)))
         reset_opts["attitude"] = [t_rad, -0.5 * t_rad, 0.0]
 
-    if "scenario" in payload and payload["scenario"] is not None:
-        reset_opts["scenario"] = str(payload["scenario"])
+    env_scenarios = set(getattr(_rr_mod, "_SCENARIOS", ()))
+    env_allowed_opts = set(getattr(_rr_mod, "_ALLOWED_OPTIONS", ()))
+    env_init_params = set(
+        inspect.signature(_rr_mod.RealisticRocketLandingEnv.__init__).parameters
+    )
+
+    if scenario_str is not None and scenario_str in env_scenarios:
+        reset_opts["scenario"] = scenario_str
 
     env_kwargs: dict[str, Any] = {
         "planet": planet,
@@ -202,6 +407,26 @@ def _parse_reset_payload(
         "turbulence_intensity": turbulence,
         "max_seconds": max_seconds,
     }
+
+    # Forward Phase 2 physics options automatically when supported by the live env.
+    for opt_name in (
+        "pad_mode",
+        "engine_cluster",
+        "engine_out_time_s",
+        "engine_out_index",
+        "droneship_sea_state",
+        "sensor_noise",
+        "sensor_latency_steps",
+        "enable_slosh",
+    ):
+        val = payload.get(opt_name, defaults.get(opt_name))
+        if val is None:
+            continue
+        if opt_name in env_init_params:
+            env_kwargs[opt_name] = val
+        if opt_name in env_allowed_opts:
+            reset_opts[opt_name] = val
+
     return env_kwargs, reset_opts
 
 
@@ -218,6 +443,7 @@ def _sample_from_env(
         physics=info["physics"],
         action=None if action is None else np.asarray(action, dtype=float).tolist(),
         outcome=info.get("outcome"),
+        pad=info.get("pad"),
     )
 
 
@@ -352,11 +578,118 @@ def compute_wind_tunnel_analysis(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def compute_guidance_trajectory(payload: dict[str, Any]) -> dict[str, Any]:
+    """Compute a fuel-optimal G-FOLD powered-descent trajectory for Mission Planner / HUD."""
+    planet = str(payload.get("planet", "earth"))
+    gravity_raw = payload.get("gravity_mps2")
+    gravity_val = (
+        None
+        if gravity_raw is None
+        else _finite_float(gravity_raw, "gravity_mps2", lo=0.1, hi=50.0)
+    )
+    material_preset = str(payload.get("material_preset", "al_li_2195"))
+    spec = build_vehicle_spec(material_preset)
+
+    state_in = payload.get("state")
+    if isinstance(state_in, dict):
+        state: dict[str, Any] = dict(state_in)
+    else:
+        pos = _finite_vec(
+            payload.get("initial_pos_m", payload.get("position_m", [12.0, -6.0, 65.0])),
+            3,
+            "initial_pos_m",
+        )
+        vel = _finite_vec(
+            payload.get(
+                "initial_vel_mps", payload.get("velocity_mps", [-2.0, 1.0, -9.0])
+            ),
+            3,
+            "initial_vel_mps",
+        )
+        prop_frac = _finite_float(
+            payload.get("propellant_fraction", 0.85),
+            "propellant_fraction",
+            lo=0.0,
+            hi=1.0,
+        )
+        if "wind_mps" in payload and payload["wind_mps"] is not None:
+            wind = _finite_vec(payload["wind_mps"], 3, "wind_mps")
+        else:
+            w_spd = _finite_float(
+                payload.get("wind_speed_mps", 0.0), "wind_speed_mps", lo=0.0, hi=100.0
+            )
+            w_dir = math.radians(
+                _finite_float(
+                    payload.get("wind_dir_deg", 0.0),
+                    "wind_dir_deg",
+                    lo=-360.0,
+                    hi=360.0,
+                )
+            )
+            wind = [w_spd * math.cos(w_dir), w_spd * math.sin(w_dir), 0.0]
+        state = {
+            "position_m": pos,
+            "velocity_mps": vel,
+            "propellant_fraction": prop_frac,
+            "wind_mps": wind,
+        }
+
+    target_pad = payload.get("target_pad")
+    if target_pad is None and ("pad_pos_m" in payload or "pad_vel_mps" in payload):
+        target_pad = {
+            "position_m": _finite_vec(
+                payload.get("pad_pos_m", [0.0, 0.0, 0.0]), 3, "pad_pos_m"
+            ),
+            "velocity_mps": _finite_vec(
+                payload.get("pad_vel_mps", [0.0, 0.0, 0.0]), 3, "pad_vel_mps"
+            ),
+        }
+
+    glide_slope_deg = payload.get("glide_slope_deg")
+    gs_val = (
+        None
+        if glide_slope_deg is None
+        else _finite_float(glide_slope_deg, "glide_slope_deg", lo=0.0, hi=60.0)
+    )
+    max_tilt_deg = payload.get("max_tilt_deg")
+    tilt_val = (
+        None
+        if max_tilt_deg is None
+        else _finite_float(max_tilt_deg, "max_tilt_deg", lo=2.0, hi=60.0)
+    )
+    avail_thrust_frac = _finite_float(
+        payload.get("available_thrust_fraction", 1.0),
+        "available_thrust_fraction",
+        lo=0.1,
+        hi=1.0,
+    )
+    n_steps_raw = payload.get("n_steps")
+    n_steps = (
+        None
+        if n_steps_raw is None
+        else int(_finite_float(n_steps_raw, "n_steps", lo=8, hi=200))
+    )
+
+    return plan_trajectory(
+        state=state,
+        target_pad=target_pad,
+        vehicle_spec=spec,
+        planet=planet,
+        gravity_mps2=gravity_val,
+        glide_slope_deg=gs_val,
+        max_tilt_deg=tilt_val,
+        available_thrust_fraction=avail_thrust_frac,
+        n_steps=n_steps,
+    )
+
+
 @dataclass
 class _SimSession:
     session_id: str
     env: gym.Env
     autopilot: RealisticAutopilot
+    gfold: GFOLDGuidance
+    mpc: AdaptiveMPCController
     policy_name: str
     rl_policy: RealisticPolicy | None
     last_obs: np.ndarray
@@ -372,10 +705,15 @@ class SimSessionManager:
     """Thread-safe bounded LRU manager for active live MuJoCo simulation sessions."""
 
     def __init__(
-        self, *, max_sessions: int = MAX_SESSIONS, runs_dir: Path | None = None
+        self,
+        *,
+        max_sessions: int = MAX_SESSIONS,
+        runs_dir: Path | None = None,
+        repo_root: Path | None = None,
     ) -> None:
         self.max_sessions = max(1, int(max_sessions))
-        self.runs_dir = runs_dir or (_repo_root() / "runs" / "realistic")
+        self.repo_root = Path(repo_root) if repo_root is not None else _repo_root()
+        self.runs_dir = runs_dir or (self.repo_root / "runs" / "realistic")
         self._sessions: OrderedDict[str, _SimSession] = OrderedDict()
         self._lock = threading.Lock()
         self._policy_cache: dict[str, RealisticPolicy] = {}
@@ -384,10 +722,16 @@ class SimSessionManager:
         if checkpoint_path:
             key = str(Path(checkpoint_path).resolve())
         else:
-            ckpts = list_realistic_checkpoints(self.runs_dir)
+            ckpts = list_realistic_checkpoints(
+                self.runs_dir, include_bundled=True, repo_root=self.repo_root
+            )
             if not ckpts:
-                return None
-            key = str(Path(ckpts[0]["path"]).resolve())
+                bundled = find_bundled_checkpoint(self.repo_root)
+                if bundled is None:
+                    return None
+                key = str(bundled.resolve())
+            else:
+                key = str(Path(ckpts[0]["path"]).resolve())
         if key not in self._policy_cache:
             self._policy_cache[key] = load_realistic_policy(key)
         return self._policy_cache[key]
@@ -414,6 +758,10 @@ class SimSessionManager:
             obs, info = env.reset(seed=seed_int, options=reset_opts)
             autopilot = RealisticAutopilot.from_env(env)
             autopilot.reset()
+            gfold = GFOLDGuidance.from_env(env)
+            gfold.reset()
+            mpc = AdaptiveMPCController.from_env(env)
+            mpc.reset()
             if rl_policy is not None:
                 rl_policy.reset(env)
             session_id = uuid4().hex[:12]
@@ -421,6 +769,8 @@ class SimSessionManager:
                 session_id=session_id,
                 env=env,
                 autopilot=autopilot,
+                gfold=gfold,
+                mpc=mpc,
                 policy_name=policy_name,
                 rl_policy=rl_policy,
                 last_obs=obs,
@@ -449,6 +799,75 @@ class SimSessionManager:
             "environment": session.environment,
             "sample": _sample_from_env(obs, info, action=None),
         }
+
+    def inject_fault(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Inject a live mid-flight fault (`engine_out` or `gust_impulse`) into a session."""
+        session_id = str(payload.get("session_id", ""))
+        if not session_id:
+            raise ValueError("session_id is required")
+        fault = str(payload.get("fault", "")).lower()
+        if fault not in SUPPORTED_FAULTS:
+            raise ValueError(f"fault must be one of {SUPPORTED_FAULTS}")
+
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None:
+                raise KeyError(f"unknown session_id: {session_id}")
+            self._sessions.move_to_end(session_id)
+
+        with session.lock:
+            raw_env = getattr(session.env, "unwrapped", session.env)
+            applied: dict[str, Any] = {"fault": fault}
+            if fault == "engine_out":
+                eng_raw = payload.get("engine_index")
+                eng_idx = (
+                    None
+                    if eng_raw is None
+                    else int(_finite_float(eng_raw, "engine_index", lo=0, hi=8))
+                )
+                if hasattr(raw_env, "inject_engine_out"):
+                    failed_idx = (
+                        raw_env.inject_engine_out()
+                        if eng_idx is None
+                        else raw_env.inject_engine_out(eng_idx)
+                    )
+                    applied["engine_index"] = int(failed_idx)
+                    applied["engine_health"] = list(
+                        getattr(raw_env.propulsion, "engine_health", [])
+                    )
+                else:
+                    # Graceful fallback when running against pre-cluster propulsion
+                    applied["engine_index"] = 0 if eng_idx is None else eng_idx
+                    applied["detail"] = "degraded_thrust_fallback"
+                    prop = getattr(raw_env, "propulsion", None)
+                    if prop is not None and hasattr(prop, "throttle"):
+                        prop.throttle = float(prop.throttle) * 0.72
+            else:  # gust_impulse
+                gust_raw = payload.get("gust_mps", [12.0, -5.0, 0.0])
+                if isinstance(gust_raw, (int, float)) and not isinstance(
+                    gust_raw, bool
+                ):
+                    g_val = _finite_float(gust_raw, "gust_mps", lo=-80.0, hi=80.0)
+                    gust_vec = [g_val, 0.0, 0.0]
+                else:
+                    gust_vec = _finite_vec(gust_raw, 3, "gust_mps")
+                if hasattr(raw_env, "inject_gust"):
+                    raw_env.inject_gust(tuple(gust_vec))
+                else:
+                    wind = getattr(raw_env, "wind", None)
+                    if wind is not None and hasattr(wind, "mean_wind_world_mps"):
+                        wind.mean_wind_world_mps = np.asarray(
+                            wind.mean_wind_world_mps, dtype=np.float64
+                        ) + np.asarray(gust_vec, dtype=np.float64)
+                applied["gust_mps"] = gust_vec
+
+            return {
+                "ok": True,
+                "session_id": session_id,
+                "fault": fault,
+                "applied": applied,
+                "physics": dict(session.last_info.get("physics", {})),
+            }
 
     def step_session(self, payload: dict[str, Any]) -> dict[str, Any]:
         session_id = str(payload.get("session_id", ""))
@@ -497,6 +916,10 @@ class SimSessionManager:
                     break
                 if policy_name == "autopilot":
                     action = session.autopilot(session.last_obs, info=session.last_info)
+                elif policy_name == "gfold":
+                    action = session.gfold(session.last_obs, info=session.last_info)
+                elif policy_name == "mpc":
+                    action = session.mpc(session.last_obs, info=session.last_info)
                 elif policy_name == "rl" and session.rl_policy is not None:
                     action = session.rl_policy(session.last_obs, info=session.last_info)
                 elif policy_name == "manual" and manual_act is not None:
@@ -520,16 +943,16 @@ class SimSessionManager:
                 "outcome": session.outcome,
             }
 
-    def rollout(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Run a full episode and return a validated Telemetry v2 recording JSON."""
-        env_kwargs, reset_opts = _parse_reset_payload(payload)
-        policy_name = str(payload.get("policy", "autopilot")).lower()
-        if policy_name not in SUPPORTED_POLICIES:
-            raise ValueError(f"policy must be one of {SUPPORTED_POLICIES}")
-        seed = payload.get("seed")
-        seed_int = None if seed is None else int(_finite_float(seed, "seed"))
-        ckpt_path = payload.get("checkpoint_path")
-
+    def _run_single_policy_episode(
+        self,
+        *,
+        env_kwargs: dict[str, Any],
+        reset_opts: dict[str, Any],
+        policy_name: str,
+        seed_int: int | None,
+        ckpt_path: str | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Run one deterministic episode for a policy and return (recording_v2, metrics)."""
         rl_policy = None
         if policy_name == "rl":
             rl_policy = self._resolve_rl_policy(ckpt_path)
@@ -541,31 +964,170 @@ class SimSessionManager:
             obs, info = env.reset(seed=seed_int, options=reset_opts)
             vehicle = dict(info["vehicle"])
             environment = dict(info["environment"])
-            autopilot = RealisticAutopilot.from_env(env)
-            autopilot.reset()
-            if rl_policy is not None:
+            if policy_name == "autopilot":
+                ctrl: Any = RealisticAutopilot.from_env(env)
+                ctrl.reset()
+            elif policy_name == "gfold":
+                ctrl = GFOLDGuidance.from_env(env)
+                ctrl.reset()
+            elif policy_name == "mpc":
+                ctrl = AdaptiveMPCController.from_env(env)
+                ctrl.reset()
+            elif policy_name == "rl" and rl_policy is not None:
                 rl_policy.reset(env)
+                ctrl = rl_policy
+            else:
+                ctrl = None
+                if seed_int is not None:
+                    env.action_space.seed(seed_int + 70_000)
 
+            init_prop_kg = float(info["physics"].get("propellant_kg", 0.0))
             samples = [_sample_from_env(obs, info, action=None)]
             max_steps = round(env_kwargs["max_seconds"] / 0.02) + 10
+            peak_g = 0.0
+            max_tilt_deg = math.degrees(tilt_angle_rad(obs[6:10]))
+            outcome = "timeout"
+
             for _ in range(max_steps):
-                if policy_name == "autopilot":
-                    action = autopilot(obs, info=info)
-                elif policy_name == "rl" and rl_policy is not None:
-                    action = rl_policy(obs, info=info)
+                if ctrl is not None:
+                    action = ctrl(obs, info=info)
                 else:
                     action = env.action_space.sample()
                 obs, _, terminated, truncated, info = env.step(action)
                 samples.append(_sample_from_env(obs, info, action=action))
+
+                phys = info["physics"]
+                if "g_load" in phys and phys["g_load"] is not None:
+                    g_now = abs(float(phys["g_load"]))
+                else:
+                    mass = max(1.0, float(phys.get("mass_kg", 2500.0)))
+                    g_now = float(phys.get("thrust_n", 0.0)) / (mass * 9.80665)
+                peak_g = max(peak_g, g_now)
+                max_tilt_deg = max(
+                    max_tilt_deg, math.degrees(tilt_angle_rad(obs[6:10]))
+                )
+
                 if terminated or truncated:
+                    outcome = str(
+                        info.get("outcome") or ("timeout" if truncated else "crashed")
+                    )
                     break
-            return build_recording_v2(
+
+            recording = build_recording_v2(
                 samples=samples,
                 vehicle=vehicle,
                 environment=environment,
             )
+            final_phys = info["physics"]
+            pad_pos = final_phys.get("pad_pos_m", [0.0, 0.0, 0.0])
+            pad_vel = final_phys.get("pad_vel_mps", [0.0, 0.0, 0.0])
+            err_xy = math.hypot(
+                float(obs[0]) - float(pad_pos[0]), float(obs[1]) - float(pad_pos[1])
+            )
+            rel_vx = float(obs[3]) - float(pad_vel[0])
+            rel_vy = float(obs[4]) - float(pad_vel[1])
+            rel_vz = float(obs[5]) - float(pad_vel[2])
+            td_speed = math.sqrt(rel_vx * rel_vx + rel_vy * rel_vy + rel_vz * rel_vz)
+            final_prop_kg = float(final_phys.get("propellant_kg", 0.0))
+            fuel_used_kg = max(0.0, init_prop_kg - final_prop_kg)
+            td_tilt_deg = math.degrees(tilt_angle_rad(obs[6:10]))
+
+            # Composite 0-100 mission score for Fleet Arena leaderboard
+            if outcome == "landed":
+                prec_pts = 25.0 * math.exp(-err_xy / 3.0)
+                soft_pts = 15.0 * math.exp(-td_speed / 1.5)
+                fuel_pts = 15.0 * max(0.0, 1.0 - fuel_used_kg / max(1.0, init_prop_kg))
+                g_pen = max(0.0, (peak_g - 3.0) * 3.0)
+                score = float(
+                    np.clip(45.0 + prec_pts + soft_pts + fuel_pts - g_pen, 0.0, 100.0)
+                )
+            else:
+                score = float(np.clip(15.0 * math.exp(-err_xy / 10.0), 0.0, 20.0))
+
+            metrics = {
+                "policy": policy_name,
+                "outcome": outcome,
+                "landing_error_m": round(err_xy, 3),
+                "fuel_used_kg": round(fuel_used_kg, 2),
+                "fuel_remaining_kg": round(final_prop_kg, 2),
+                "touchdown_speed_mps": round(td_speed, 3),
+                "touchdown_vz_mps": round(abs(rel_vz), 3),
+                "touchdown_tilt_deg": round(td_tilt_deg, 2),
+                "max_tilt_deg": round(max_tilt_deg, 2),
+                "peak_g": round(peak_g, 3),
+                "duration_s": round(float(info.get("time", 0.0)), 3),
+                "score": round(score, 2),
+            }
+            return recording, metrics
         finally:
             env.close()
+
+    def rollout(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Run a full episode and return a validated Telemetry v2 recording JSON."""
+        env_kwargs, reset_opts = _parse_reset_payload(payload)
+        policy_name = str(payload.get("policy", "autopilot")).lower()
+        if policy_name not in SUPPORTED_POLICIES:
+            raise ValueError(f"policy must be one of {SUPPORTED_POLICIES}")
+        seed = payload.get("seed")
+        seed_int = None if seed is None else int(_finite_float(seed, "seed"))
+        ckpt_path = payload.get("checkpoint_path")
+        recording, _ = self._run_single_policy_episode(
+            env_kwargs=env_kwargs,
+            reset_opts=reset_opts,
+            policy_name=policy_name,
+            seed_int=seed_int,
+            ckpt_path=ckpt_path,
+        )
+        return recording
+
+    def arena_compare(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Run multiple policies on the exact same seed/scenario and return synchronized trajectories."""
+        env_kwargs, reset_opts = _parse_reset_payload(payload)
+        raw_policies = payload.get("policies", ["rl", "gfold", "autopilot"])
+        if not isinstance(raw_policies, list) or not raw_policies:
+            raise ValueError("policies must be a non-empty list of policy names")
+        policies: list[str] = []
+        for item in raw_policies:
+            p = str(item).lower()
+            if p not in SUPPORTED_POLICIES or p == "manual":
+                raise ValueError(
+                    f"arena policy must be one of ('rl', 'gfold', 'mpc', 'autopilot', 'random'), got {p!r}"
+                )
+            if p not in policies:
+                policies.append(p)
+
+        seed = payload.get("seed", 42)
+        seed_int = int(_finite_float(seed, "seed"))
+        ckpt_path = payload.get("checkpoint_path")
+
+        runs: dict[str, Any] = {}
+        scorecard: list[dict[str, Any]] = []
+        for p_name in policies:
+            rec, metrics = self._run_single_policy_episode(
+                env_kwargs=env_kwargs,
+                reset_opts=reset_opts,
+                policy_name=p_name,
+                seed_int=seed_int,
+                ckpt_path=ckpt_path,
+            )
+            runs[p_name] = {"recording": rec, "metrics": metrics}
+            scorecard.append(metrics)
+
+        scorecard_sorted = sorted(
+            scorecard,
+            key=lambda m: (m["outcome"] == "landed", m["score"], -m["landing_error_m"]),
+            reverse=True,
+        )
+        winner = scorecard_sorted[0]["policy"] if scorecard_sorted else None
+        return {
+            "seed": seed_int,
+            "scenario": str(payload.get("scenario", "windy")),
+            "planet": env_kwargs["planet"],
+            "material_preset": env_kwargs["material_preset"],
+            "winner": winner,
+            "scorecard": scorecard_sorted,
+            "runs": runs,
+        }
 
     def evaluate(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Run multi-seed evaluation benchmark comparing autopilot vs RL checkpoint."""
@@ -625,11 +1187,7 @@ class SimSessionManager:
             material_preset=material_preset,
         )
 
-        rl_policy = (
-            self._resolve_rl_policy(ckpt_path)
-            if (ckpt_path or list_realistic_checkpoints(self.runs_dir))
-            else None
-        )
+        rl_policy = self._resolve_rl_policy(ckpt_path)
         if rl_policy is not None:
             results["policies"]["rl"] = evaluate_policy_on_env(
                 _make_env,
@@ -802,11 +1360,15 @@ class ApogeeStudioServer(ThreadingHTTPServer):
         )
         self.app_roots: dict[str, Path] = {
             "apogee": self.repo_root / "apps" / "apogee" / "dist",
+            "fleet-arena": self.repo_root / "apps" / "fleet-arena" / "dist",
+            "mission-planner": self.repo_root / "apps" / "mission-planner" / "dist",
             "wind-tunnel": self.repo_root / "apps" / "wind-tunnel" / "dist",
             "rl-lab": self.repo_root / "apps" / "rl-lab" / "dist",
             "viewer": self.repo_root / "apps" / "viewer" / "dist",
         }
-        self.sessions = SimSessionManager(runs_dir=self.runs_dir)
+        self.sessions = SimSessionManager(
+            runs_dir=self.runs_dir, repo_root=self.repo_root
+        )
         self.trainer = TrainingJobManager(runs_dir=self.runs_dir)
         super().__init__(server_address, ApogeeRequestHandler)
 
@@ -877,6 +1439,8 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
                     f"<p>Static build not found at <code>{root}</code>. Run the app build script or use the live API at <code>/api/health</code>.</p>"
                     "<ul>"
                     "<li><a style='color:#38bdf8' href='/apogee/'>APOGEE Simulator (/apogee/)</a></li>"
+                    "<li><a style='color:#38bdf8' href='/fleet-arena/'>Fleet Arena (/fleet-arena/)</a></li>"
+                    "<li><a style='color:#38bdf8' href='/mission-planner/'>Mission Planner (/mission-planner/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/wind-tunnel/'>Wind Tunnel Lab (/wind-tunnel/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/rl-lab/'>RL Training Lab (/rl-lab/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/viewer/'>Flight Replay (/viewer/)</a></li>"
@@ -937,10 +1501,19 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
                     "planets": list_planet_presets(),
                     "materials": list_hull_presets(),
                     "policies": list(SUPPORTED_POLICIES),
-                    "checkpoints": list_realistic_checkpoints(self.server.runs_dir),
+                    "scenarios": list_scenarios(),
+                    "checkpoints": list_realistic_checkpoints(
+                        self.server.runs_dir,
+                        include_bundled=True,
+                        repo_root=self.server.repo_root,
+                    ),
                     "defaults": cfg.get("environment_defaults", {}),
                 },
             )
+            return
+
+        if path == "/api/scenarios":
+            self._send_json(HTTPStatus.OK, {"scenarios": list_scenarios()})
             return
 
         if path == "/api/train/status":
@@ -1008,11 +1581,20 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
             elif path == "/api/sim/step":
                 result = self.server.sessions.step_session(payload)
                 self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/sim/fault":
+                result = self.server.sessions.inject_fault(payload)
+                self._send_json(HTTPStatus.OK, result)
             elif path == "/api/sim/rollout":
                 result = self.server.sessions.rollout(payload)
                 self._send_json(HTTPStatus.OK, result)
             elif path == "/api/sim/evaluate":
                 result = self.server.sessions.evaluate(payload)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/guidance/trajectory":
+                result = compute_guidance_trajectory(payload)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/arena/compare":
+                result = self.server.sessions.arena_compare(payload)
                 self._send_json(HTTPStatus.OK, result)
             elif path == "/api/train/start":
                 result = self.server.trainer.start_job(payload)

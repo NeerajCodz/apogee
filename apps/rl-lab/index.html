@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · RL &amp; Mission Control Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#9e8cff" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">RL &amp; MISSION CONTROL LAB</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Simulator</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel Lab</a>
+      <a class="nav-pill active" data-app="rl-lab" href="/rl-lab/">RL Training Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <span id="backend-badge" class="status-pill offline">
+        <span class="dot"></span>
+        <span id="backend-label">Local Eval Engine</span>
+      </span>
+    </div>
+  </header>
+
+  <main class="rl-grid">
+    <!-- Left Panel: RL Training & Domain Randomization Controls -->
+    <aside class="panel panel-left" aria-label="RL Training Configuration">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>TRAINING STUDIO</h2>
+          <span id="train-status-chip" class="chip idle">IDLE</span>
+        </div>
+
+        <div class="field">
+          <label for="rl-algo">RL Algorithm</label>
+          <select id="rl-algo">
+            <option value="PPO" selected>PPO · Proximal Policy Optimization</option>
+            <option value="SAC">SAC · Soft Actor-Critic</option>
+            <option value="TD3">TD3 · Twin Delayed DDPG</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="rl-planet">Target Planet Domain</label>
+          <select id="rl-planet">
+            <option value="earth" selected>Earth (9.81 m/s² · Wind + Aero)</option>
+            <option value="mars">Mars (3.72 m/s² · Thin CO₂)</option>
+            <option value="moon">Moon (1.62 m/s² · Vacuum)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="rl-material">Booster Airframe</label>
+          <select id="rl-material">
+            <option value="al_li_2195" selected>Al-Li 2195 Alloy</option>
+            <option value="steel_304l">304L Stainless Steel</option>
+            <option value="carbon_composite">Carbon-Epoxy Composite</option>
+          </select>
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-wind">Domain Rand Wind Max</label><output id="out-wind">12 m/s</output></div>
+          <input id="sl-wind" type="range" min="0" max="25" step="1" value="12">
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-turb">Turbulence Intensity</label><output id="out-turb">30%</output></div>
+          <input id="sl-turb" type="range" min="0" max="100" step="5" value="30">
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-steps">Timestep Budget</label><output id="out-steps">50,000</output></div>
+          <input id="sl-steps" type="range" min="10000" max="200000" step="10000" value="50000">
+        </div>
+
+        <div class="two-col-fields">
+          <div class="field">
+            <label for="inp-seed">Training Seed</label>
+            <input id="inp-seed" type="number" min="0" max="99999" value="42">
+          </div>
+          <div class="field">
+            <label for="inp-eval-seeds">Eval Episodes</label>
+            <input id="inp-eval-seeds" type="number" min="4" max="24" value="12">
+          </div>
+        </div>
+
+        <div class="action-stack">
+          <button id="btn-train" class="btn-primary">Start RL Training</button>
+          <button id="btn-bench" class="btn-secondary">Run Autopilot vs RL Benchmark</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>TRAINING PROGRESS</h2>
+          <span id="prog-pct" class="mono-dim">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="prog-fill" class="progress-fill" style="width:0%"></div>
+        </div>
+        <div class="kpi-list">
+          <div><span>Job ID</span><b id="k-job">—</b></div>
+          <div><span>Timesteps</span><b id="k-steps">0 / 50,000</b></div>
+          <div><span>Mean Reward</span><b id="k-reward">—</b></div>
+          <div><span>Landing Rate</span><b id="k-rate">—</b></div>
+          <div><span>Checkpoint</span><b id="k-ckpt" class="truncate">—</b></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: Live Curves, Pad Bullseye Scatter & Episode Matrix -->
+    <section class="center-col" aria-label="Training Analytics and Benchmark Results">
+      <div class="top-charts-row">
+        <div class="card">
+          <div class="card-head">
+            <h3>LEARNING CURVE · REWARD &amp; LANDING RATE</h3>
+            <span class="legend-inline"><i class="lg-amber"></i>Reward <i class="lg-emerald"></i>Land %</span>
+          </div>
+          <svg id="svg-training" class="chart-svg" viewBox="0 0 460 190" role="img" aria-label="RL training reward and landing rate curves"></svg>
+        </div>
+
+        <div class="card bullseye-card">
+          <div class="card-head">
+            <h3>TOUCHDOWN DISPERSION BULLSEYE</h3>
+            <span class="legend-inline"><i class="dot-em"></i>Auto <i class="dot-vi"></i>RL <i class="dot-cr"></i>Crash</span>
+          </div>
+          <svg id="svg-bullseye" class="bullseye-svg" viewBox="-100 -100 200 200" role="img" aria-label="Top-down landing pad touchdown scatter plot"></svg>
+        </div>
+      </div>
+
+      <!-- Summary Comparison Strip -->
+      <div class="matrix-strip">
+        <div class="policy-card">
+          <div class="policy-title"><span class="dot-em"></span>PHYSICS AUTOPILOT</div>
+          <div class="policy-stats">
+            <div><span>Land Rate</span><b id="auto-rate">—</b></div>
+            <div><span>Pad Error</span><b id="auto-err">—</b></div>
+            <div><span>Touchdown Vz</span><b id="auto-vz">—</b></div>
+            <div><span>Mean Fuel</span><b id="auto-fuel">—</b></div>
+          </div>
+        </div>
+        <div class="policy-card">
+          <div class="policy-title"><span class="dot-vi"></span>RL POLICY (<span id="rl-algo-tag">PPO</span>)</div>
+          <div class="policy-stats">
+            <div><span>Land Rate</span><b id="rl-rate">—</b></div>
+            <div><span>Pad Error</span><b id="rl-err">—</b></div>
+            <div><span>Touchdown Vz</span><b id="rl-vz">—</b></div>
+            <div><span>Mean Fuel</span><b id="rl-fuel">—</b></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Clickable Episode Breakdown Table -->
+      <div class="card table-card">
+        <div class="card-head">
+          <h3>MULTI-SEED EPISODE BREAKDOWN (CLICK ANY ROW TO WATCH IN 3D)</h3>
+          <span id="table-count" class="mono-dim">0 episodes</span>
+        </div>
+        <div class="table-wrap">
+          <table class="ep-table">
+            <thead>
+              <tr>
+                <th>Seed</th>
+                <th>Policy</th>
+                <th>Wind</th>
+                <th>Outcome</th>
+                <th>Pad Err</th>
+                <th>TD V_z</th>
+                <th>Fuel</th>
+                <th>Preview</th>
+              </tr>
+            </thead>
+            <tbody id="ep-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: 3D Episode Preview -->
+    <aside class="panel panel-right" aria-label="3D Episode Preview">
+      <div class="preview-header">
+        <div>
+          <h2>3D EPISODE PREVIEW</h2>
+          <div id="preview-title" class="preview-sub">Select an episode or run benchmark</div>
+        </div>
+        <span id="preview-outcome" class="chip idle">—</span>
+      </div>
+
+      <div class="preview-stage">
+        <div id="rl-viewport" role="img" aria-label="3D Episode Replay Preview"></div>
+        <div class="preview-hud">
+          <div><span>ALT</span><b id="p-alt">0.0 m</b></div>
+          <div><span>V_Z</span><b id="p-vz">0.0 m/s</b></div>
+          <div><span>FUEL</span><b id="p-fuel">0%</b></div>
+        </div>
+      </div>
+
+      <div class="preview-controls">
+        <input id="p-scrubber" type="range" min="0" max="1000" value="0" aria-label="Episode playback scrubber">
+        <div class="preview-btn-row">
+          <button id="p-play" class="btn-secondary">Pause</button>
+          <button id="p-replay" class="btn-secondary">Restart</button>
+          <span id="p-time" class="mono-dim">0.00 s</span>
+        </div>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

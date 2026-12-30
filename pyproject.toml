@@ -21,6 +21,8 @@ where = [
   "packages/physics",
   "packages/aerodynamics",
   "packages/control",
+  "packages/propulsion",
+  "packages/guidance",
 ]
 
 [tool.setuptools.package-data]

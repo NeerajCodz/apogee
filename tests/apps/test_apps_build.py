@@ -14,9 +14,16 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 THREE_ROOT = REPO_ROOT / "apps" / "viewer" / "node_modules" / "three"
 UI_SRC = REPO_ROOT / "packages" / "ui" / "src"
 
-APPS = ("apogee", "wind-tunnel", "rl-lab")
+APPS = ("apogee", "mission-planner", "fleet-arena", "wind-tunnel", "rl-lab")
 REQUIRED_FILES = ("index.html", "main.js", "style.css", "build.js", "README.md")
-SWITCHER_ROUTES = ("/apogee/", "/wind-tunnel/", "/rl-lab/", "/viewer/")
+SWITCHER_ROUTES = (
+    "/apogee/",
+    "/fleet-arena/",
+    "/mission-planner/",
+    "/wind-tunnel/",
+    "/rl-lab/",
+    "/viewer/",
+)
 
 
 @pytest.mark.parametrize("app_name", APPS)

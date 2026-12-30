@@ -6,7 +6,15 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const apps = ['apogee', 'wind-tunnel', 'rl-lab'];
+const apps = ['apogee', 'mission-planner', 'fleet-arena', 'wind-tunnel', 'rl-lab'];
+const switcherRoutes = [
+  '/apogee/',
+  '/fleet-arena/',
+  '/mission-planner/',
+  '/wind-tunnel/',
+  '/rl-lab/',
+  '/viewer/',
+];
 
 async function exists(p) {
   try {
@@ -39,7 +47,7 @@ for (const app of apps) {
     }
 
     const html = await readFile(join(distDir, 'index.html'), 'utf8');
-    for (const route of ['/apogee/', '/wind-tunnel/', '/rl-lab/', '/viewer/']) {
+    for (const route of switcherRoutes) {
       assert.match(html, new RegExp(`href="${route}"`), `Missing switcher link ${route}`);
     }
 

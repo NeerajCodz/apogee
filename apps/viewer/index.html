@@ -113,6 +113,8 @@
               <button id="ov-cutaway" class="apogee-btn">X-Ray</button>
               <button id="ov-trail" class="apogee-btn active">Trail</button>
               <button id="ov-particles" class="apogee-btn active">Particles</button>
+              <button id="ov-corridor" class="apogee-btn">Corridor</button>
+              <button id="ov-sound" class="apogee-btn">Sound Off</button>
             </div>
           </div>
         </div>
@@ -135,6 +137,9 @@
           <span>Scenario Preset</span>
           <select id="ctrl-scenario" class="apogee-select">
             <option value="nominal">Nominal Earth Descent</option>
+            <option value="droneship">Offshore Drone Ship (ASDS)</option>
+            <option value="engine_out">Mid-Flight Engine-Out Recovery</option>
+            <option value="reentry_burn">High-Altitude Reentry Burn</option>
             <option value="crosswind">High Crosswind Gusts</option>
             <option value="offset_approach">Heavy 304L Offset Approach</option>
             <option value="mars_landing">Martian Thin-Air Entry</option>
@@ -146,6 +151,8 @@
             <span>Guidance Policy</span>
             <select id="ctrl-policy" class="apogee-select">
               <option value="autopilot" selected>Physics Autopilot</option>
+              <option value="gfold">G-FOLD Optimal</option>
+              <option value="mpc">Adaptive MPC</option>
               <option value="rl">RL Policy</option>
               <option value="manual">Manual Flight</option>
               <option value="random">Random Noise</option>
@@ -169,6 +176,23 @@
             <option value="moon">Moon (1.63 m/s² · Vacuum)</option>
           </select>
         </label>
+        <div class="two-col">
+          <label class="field">
+            <span>Landing Pad</span>
+            <select id="ctrl-pad-mode" class="apogee-select">
+              <option value="fixed" selected>Land Pad</option>
+              <option value="droneship">ASDS Droneship</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Time of Day</span>
+            <select id="ctrl-tod" class="apogee-select">
+              <option value="day" selected>Daylight</option>
+              <option value="golden">Golden Hour</option>
+              <option value="night">Night Floods</option>
+            </select>
+          </label>
+        </div>
         <label class="slider-field">
           <div><span>Gravity</span><b id="val-gravity" class="apogee-mono">9.81 m/s²</b></div>
           <input id="ctrl-gravity" class="apogee-slider" type="range" min="1.0" max="15.0" step="0.05" value="9.81">
@@ -195,6 +219,14 @@
             <option value="al_li_2195" selected>Al-Li 2195 Alloy (2,710 kg/m³)</option>
             <option value="steel_304l">304L Stainless Steel (8,000 kg/m³)</option>
             <option value="carbon_composite">Carbon Composite (1,600 kg/m³)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Engine Cluster</span>
+          <select id="ctrl-engines" class="apogee-select">
+            <option value="1" selected>1 × Single Gimbaled Bell</option>
+            <option value="3">3 × Triangular Landing Cluster</option>
+            <option value="9">9 × Octaweb Booster Ring</option>
           </select>
         </label>
         <div class="material-readout apogee-mono">

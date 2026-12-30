@@ -3,11 +3,25 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Vector3 } from 'three';
 import {
+  APP_CATALOG,
   SCENARIO_PRESETS,
+  TIME_OF_DAY_PRESETS,
   computeMassProperties,
   computeWindTunnelAnalysis,
-  createLiveSimulation
+  createFloodlightConeMaterial,
+  createGerstnerOceanMaterial,
+  createLandingComplex,
+  createLiveSimulation,
+  createPhysicsVectors,
+  createRealisticRocket,
+  createReentryPlasmaMaterial,
+  createRocketAudio,
+  createVolumetricPlumeMaterial,
+  planTrajectory,
+  runArenaComparison,
+  sampleGerstnerWaveHeight
 } from '@apogee/ui';
+import { Scene } from 'three';
 import { recording, atTime } from './replay.js';
 import { createScene } from './scene.js';
 
@@ -244,4 +258,131 @@ test('wind-tunnel aerodynamic analyzer returns physically consistent drag, lift,
   assert.ok(Math.abs(wtTilt.lift_n) > Math.abs(wtZero.lift_n));
   assert.equal(wtMoon.drag_n, 0);
   assert.equal(wtTilt.polar_sweep.length, 21);
+});
+
+// ============================================================================
+// PHASE 2 ADVANCED 3D GRAPHICS, SHADERS, ENVIRONMENTS, AUDIO & G-FOLD TESTS
+// ============================================================================
+
+test('custom GLSL shaders instantiate cleanly and procedural audio degrades safely headless', () => {
+  const plume = createVolumetricPlumeMaterial({ layer: 1.0 });
+  const plasma = createReentryPlasmaMaterial();
+  const ocean = createGerstnerOceanMaterial();
+  const flood = createFloodlightConeMaterial();
+  assert.ok(plume.uniforms.uPressureRatio && plume.uniforms.uThrottle);
+  assert.ok(plasma.uniforms.uIntensity);
+  assert.ok(ocean.uniforms.uWaveScale && ocean.uniforms.uPadPos);
+  assert.ok(flood.uniforms.uOpacity);
+
+  const waveH = sampleGerstnerWaveHeight(10, -5, 2.5, 1.0);
+  assert.ok(Number.isFinite(waveH) && Math.abs(waveH) < 3.0);
+
+  const audio = createRocketAudio();
+  assert.equal(audio.isEnabled(), false);
+  // Headless Node has no AudioContext: toggling and updating must be safe no-ops
+  assert.equal(audio.setEnabled(true), false);
+  audio.update({ throttle: 0.8, legDeploy: 0.5, groundContactN: 1200, outcome: 'landed' });
+  audio.dispose();
+});
+
+test('multi-planet, droneship ASDS, lunar earth, and time-of-day environment modes switch cleanly', () => {
+  const scene = new Scene();
+  const env = createLandingComplex(scene);
+
+  assert.deepEqual(Object.keys(TIME_OF_DAY_PRESETS), ['day', 'golden', 'night']);
+  env.setEnvironmentMode({ planet: 'earth', padMode: 'droneship', timeOfDay: 'golden' });
+  assert.deepEqual(env.getEnvironmentMode(), { planet: 'earth', padMode: 'droneship', timeOfDay: 'golden' });
+  assert.equal(env.droneship.visible, true);
+  assert.equal(env.oceanMesh.visible, true);
+
+  env.setPadPose({ position_m: [0, 0, 0.5], orientation_wxyz: [1, 0, 0, 0] });
+  assert.ok(Math.abs(env.pad.position.y - 0.5) < 1e-8);
+
+  env.setEnvironmentMode({ planet: 'moon', padMode: 'fixed', timeOfDay: 'night' });
+  assert.equal(env.droneship.visible, false);
+  assert.equal(env.oceanMesh.visible, false);
+  assert.equal(scene.getObjectByName('lunar_earth_globe').visible, true);
+  assert.equal(env.pad.getObjectByName('night_floodlights').visible, true);
+});
+
+test('multi-engine cluster (1/3/9), engine-out health, reentry plasma, slosh cutaway, and ghost styling', () => {
+  const rocket = createRealisticRocket({ engine_count: 3 });
+  assert.equal(rocket.getEngineCount(), 3);
+  assert.equal(rocket.getEngineNozzlesWorld().length, 3);
+
+  rocket.setEngineCluster(9);
+  assert.equal(rocket.getEngineCount(), 9);
+  assert.equal(rocket.getEngineNozzlesWorld().length, 9);
+
+  rocket.setEngineHealth([1, 1, 0, 1, 1, 1, 1, 1, 1]);
+  assert.equal(rocket.getFailedEngineWorldPositions().length, 1);
+
+  rocket.setCutaway(true);
+  rocket.updateActuators({
+    gimbalRad: [0.08, -0.05],
+    nozzleTempK: 1750,
+    hullTempK: 820,
+    mach: 2.1,
+    dynamicPressurePa: 18000,
+    stressRatio: 0.9,
+    sloshXY: [0.22, -0.14],
+    timeS: 3.2
+  });
+  assert.equal(rocket.plasmaSheath.visible, true);
+
+  rocket.setGhostStyle(0x3fd8f4, 0.45);
+  assert.equal(rocket.root.getObjectByName('rocket_body').material.opacity, 0.45);
+  rocket.setGhostStyle(null, 1.0);
+  assert.equal(rocket.root.getObjectByName('rocket_body').material.opacity, 0.24); // cutaway remains active
+});
+
+test('vectors support G-FOLD predicted trajectory, glide-slope corridor, and HUD lists all 6 apps', () => {
+  const scene = new Scene();
+  const vectors = createPhysicsVectors(scene);
+
+  vectors.setPredictedTrajectory([[10, 0, 60], [5, 0, 30], [0, 0, 7]], { coordFrame: 'sim', color: 0xffb838 });
+  assert.equal(vectors.predictedLine.parent.visible, true);
+
+  vectors.setGlideSlopeCone(true, 42, 100);
+  assert.equal(vectors.glideSlopeGroup.visible, true);
+
+  const ids = APP_CATALOG.map(a => a.id);
+  assert.deepEqual(ids, ['apogee', 'fleet-arena', 'mission-planner', 'wind-tunnel', 'rl-lab', 'viewer']);
+});
+
+test('offline 6-DOF physics lands on offshore droneship, survives engine-out, plans G-FOLD trajectory, and runs arena comparison', () => {
+  // 1. Offshore Drone Ship landing with moving deck heave/pitch
+  const asdsSim = createLiveSimulation({ ...SCENARIO_PRESETS.droneship, policy: 'mpc' });
+  let res;
+  for (let i = 0; i < 900; i++) {
+    res = asdsSim.step(0.05, 'mpc');
+    if (res.done) break;
+  }
+  assert.equal(res.outcome, 'landed', 'MPC should land cleanly on moving offshore drone ship');
+  assert.ok(Array.isArray(res.sample.pad.position_m));
+  assert.ok(Number.isFinite(res.sample.physics.hull_temp_k));
+  assert.ok(Array.isArray(res.sample.physics.slosh_xy_m));
+
+  // 2. Mid-flight engine-out fault injection & recovery
+  const eoSim = createLiveSimulation({ ...SCENARIO_PRESETS.engine_out, policy: 'mpc' });
+  for (let i = 0; i < 900; i++) {
+    res = eoSim.step(0.05, 'mpc');
+    if (res.done) break;
+  }
+  assert.equal(res.outcome, 'landed', '3-engine booster should recover from mid-flight engine-out');
+  assert.ok(res.sample.physics.engine_health.some(h => h === 0), 'engine-out fault should have triggered');
+
+  // 3. Offline G-FOLD trajectory planner
+  const plan = planTrajectory({ planet: 'earth', downrange_m: 16, crossrange_m: -8, altitude_m: 78 });
+  assert.equal(plan.summary.feasible, true);
+  assert.ok(plan.points_three.length > 10);
+  assert.ok(plan.summary.delta_v_mps > 10);
+  assert.ok(plan.glide_slope_cone.radius_m > 10);
+
+  // 4. Multi-policy Fleet Arena comparison
+  const arena = runArenaComparison({ scenario: 'nominal', seed: 42 });
+  assert.ok(arena.winner && ['rl', 'gfold', 'autopilot'].includes(arena.winner));
+  assert.equal(arena.policies.rl.outcome, 'landed');
+  assert.equal(arena.policies.gfold.outcome, 'landed');
+  assert.equal(arena.policies.autopilot.outcome, 'landed');
 });

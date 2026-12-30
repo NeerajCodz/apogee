@@ -91,6 +91,18 @@ function parsePhysicsV2(phys, path) {
     vector(phys[key], len, `${path}.${key}`);
     out[key] = phys[key].slice();
   }
+  // Optional Phase 2 engineering telemetry fields (backward compatible)
+  for (const optScalar of ['hull_temp_k', 'g_load', 'stress_ratio']) {
+    if (Object.hasOwn(phys, optScalar) && Number.isFinite(phys[optScalar])) {
+      out[optScalar] = phys[optScalar];
+    }
+  }
+  if (Object.hasOwn(phys, 'slosh_xy_m') && Array.isArray(phys.slosh_xy_m) && phys.slosh_xy_m.length === 2) {
+    out.slosh_xy_m = phys.slosh_xy_m.slice();
+  }
+  if (Object.hasOwn(phys, 'engine_health') && Array.isArray(phys.engine_health)) {
+    out.engine_health = phys.engine_health.slice();
+  }
   return out;
 }
 
@@ -109,6 +121,22 @@ function lerpPhysics(a, b, t) {
     }
     out[key] = arr;
   }
+  for (const optScalar of ['hull_temp_k', 'g_load', 'stress_ratio']) {
+    if (Number.isFinite(a[optScalar])) {
+      const bv = Number.isFinite(b[optScalar]) ? b[optScalar] : a[optScalar];
+      out[optScalar] = a[optScalar] + (bv - a[optScalar]) * t;
+    }
+  }
+  if (Array.isArray(a.slosh_xy_m)) {
+    const bs = Array.isArray(b.slosh_xy_m) ? b.slosh_xy_m : a.slosh_xy_m;
+    out.slosh_xy_m = [
+      a.slosh_xy_m[0] + (bs[0] - a.slosh_xy_m[0]) * t,
+      a.slosh_xy_m[1] + (bs[1] - a.slosh_xy_m[1]) * t
+    ];
+  }
+  if (Array.isArray(a.engine_health)) {
+    out.engine_health = a.engine_health.slice();
+  }
   return out;
 }
 
@@ -122,7 +150,7 @@ export function parseSampleV2(sample, path = 'Sample') {
   }
   check(sample.outcome === null || outcomes.includes(sample.outcome),
     path + ' has an invalid outcome');
-  return {
+  const parsed = {
     ...pose(sample.rocket, path + '.rocket'),
     time: sample.time_s,
     action: sample.action?.slice() ?? null,
@@ -130,6 +158,10 @@ export function parseSampleV2(sample, path = 'Sample') {
     status: sample.outcome ?? 'in progress',
     physics: parsePhysicsV2(sample.physics, path + '.physics')
   };
+  if (sample.pad && isPlainObject(sample.pad)) {
+    parsed.pad = pose(sample.pad, path + '.pad');
+  }
+  return parsed;
 }
 
 export function recording(data) {
@@ -230,6 +262,13 @@ export function atTime({ frames, start, end }, time) {
   };
   if (a.physics) {
     frame.physics = lerpPhysics(a.physics, b.physics ?? a.physics, t);
+  }
+  if (a.pad) {
+    const bp = b.pad ?? a.pad;
+    frame.pad = {
+      position: a.pad.position.clone().lerp(bp.position, t),
+      rotation: a.pad.rotation.clone().slerp(bp.rotation, t)
+    };
   }
   return frame;
 }

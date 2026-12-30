@@ -77,6 +77,16 @@ export function createScene() {
     particles.setPlanet(planet);
   }
 
+  function setEnvironmentMode(modeCfg = {}) {
+    env.setEnvironmentMode(modeCfg);
+    if (modeCfg.planet) particles.setPlanet(modeCfg.planet);
+    if (modeCfg.padMode) particles.setPadMode(modeCfg.padMode);
+  }
+
+  function setEngineCluster(count) {
+    if (rocketRig) rocketRig.setEngineCluster(count);
+  }
+
   function setMaterialPreset(preset) {
     currentMaterial = preset;
     if (rocketRig) rocketRig.setMaterialPreset(preset);
@@ -113,9 +123,14 @@ export function createScene() {
     const isV2 = record.schemaVersion === 2 || Boolean(record.vehicle);
     if (isV2) {
       setVehicleSpec({ ...(record.vehicle || {}), mode: 'v2' });
-      if (record.environment?.planet) setPlanet(record.environment.planet);
+      setEnvironmentMode({
+        planet: record.environment?.planet ?? 'earth',
+        padMode: record.environment?.pad_mode ?? 'fixed'
+      });
     } else if (currentMode !== 'v1') {
+      setEnvironmentMode({ planet: 'earth', padMode: 'fixed', timeOfDay: 'day' });
       setVehicleSpec(V1_SPEC);
+      place(pad, record.pad);
     }
     particles.reset();
     overlay.setTrajectoryFromFrames(record.frames);
@@ -133,6 +148,12 @@ export function createScene() {
 
     const gimbalRad = phys?.gimbal_rad ?? (action ? [action[1] * 0.17, action[2] * 0.17] : [0, 0]);
     const nozzleTempK = phys?.nozzle_temp_k ?? (300 + throttle * 1650);
+    const hullTempK = phys?.hull_temp_k ?? 310;
+    const mach = phys?.mach ?? 0;
+    const dynamicPressurePa = phys?.dynamic_pressure_pa ?? 0;
+    const stressRatio = phys?.stress_ratio ?? 0;
+    const sloshXY = phys?.slosh_xy_m ?? null;
+    const engineHealth = phys?.engine_health ?? null;
     const legDeploy = phys?.leg_deploy ?? 1.0;
     const loxFraction = phys?.lox_fraction ?? phys?.propellant_fraction ?? 0.72;
     const fuelFraction = phys?.fuel_fraction ?? phys?.propellant_fraction ?? 0.72;
@@ -161,14 +182,21 @@ export function createScene() {
     rocketRig.updateActuators({
       gimbalRad,
       nozzleTempK,
+      hullTempK,
+      mach,
+      dynamicPressurePa,
+      stressRatio,
       legDeploy,
       loxFraction,
       fuelFraction,
+      sloshXY,
+      engineHealth,
       rcsTorque,
       timeS
     });
 
     const nozzle = rocketRig.getNozzleWorldTransform(_nozzlePos, _exhaustDir);
+    const failedNozzles = rocketRig.getFailedEngineWorldPositions();
     if (phys?.wind_world_mps) {
       const [wx, wy, wz] = phys.wind_world_mps;
       _windThree.set(wx, wz, -wy);
@@ -181,7 +209,8 @@ export function createScene() {
       timeS,
       exhaustPos: nozzle.position,
       throttle,
-      rocketPos: frame.position
+      rocketPos: frame.position,
+      padPose: frame.pad ?? null
     });
 
     overlay.update({
@@ -195,6 +224,7 @@ export function createScene() {
       nozzlePos: nozzle.position.clone(),
       exhaustDir: nozzle.exhaustDir.clone(),
       nozzleExitRadius: nozzle.exitRadius,
+      failedNozzles,
       rocketPos: frame.position.clone(),
       rocketVel: lastRocketVel.clone(),
       throttle,
@@ -202,6 +232,7 @@ export function createScene() {
       windThree: _windThree.clone(),
       rcsTorque,
       padY: pad.position.y,
+      padMode: env.getEnvironmentMode().padMode,
       gravityMag,
       outcome: frame.outcome ?? (frame.status === 'crashed' ? 'crashed' : null)
     };
@@ -219,6 +250,13 @@ export function createScene() {
   function stepVisuals(dt = 1 / 60) {
     if (!lastState) return;
     lastState.timeS += dt;
+    env.update({
+      windThree: lastState.windThree,
+      timeS: lastState.timeS,
+      exhaustPos: lastState.nozzlePos,
+      throttle: lastState.throttle,
+      rocketPos: lastState.rocketPos
+    });
     particles.step({
       dt,
       ...lastState,
@@ -237,6 +275,8 @@ export function createScene() {
     trail: overlay.trajectoryLine,
     attachRenderer,
     setPlanet,
+    setEnvironmentMode,
+    setEngineCluster,
     setMaterialPreset,
     setCutaway,
     setOverlayOptions,

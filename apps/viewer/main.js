@@ -14,6 +14,7 @@ import {
   computeMassProperties,
   createAppSwitcher,
   createLiveSimulation,
+  createRocketAudio,
   formatNum,
   renderSparkline
 } from '@apogee/ui';
@@ -85,7 +86,8 @@ let loadId = 0;
 
 let playing = true;
 let cameraMode = 'chase'; // 'orbit' | 'chase' | 'pad' | 'engine'
-const overlayState = { comCop: false, forces: false, cutaway: false, trail: true, particles: true };
+const overlayState = { comCop: false, forces: false, cutaway: false, trail: true, particles: true, glideSlope: false };
+const audio = createRocketAudio();
 
 let sparkAlt = [];
 let sparkThrust = [];
@@ -284,10 +286,14 @@ function updateHUD(frame, velocityThree) {
 // Read studio panel config
 function readStudioConfig() {
   const offset = Number(el('ctrl-offset0').value);
+  const sc = SCENARIO_PRESETS[el('ctrl-scenario').value];
   return {
     planet: el('ctrl-planet').value,
+    pad_mode: el('ctrl-pad-mode').value,
     gravity_mps2: Number(el('ctrl-gravity').value),
     material_preset: el('ctrl-material').value,
+    engine_count: Number(el('ctrl-engines').value) || 1,
+    auto_engine_out_time_s: sc?.auto_engine_out_time_s ?? null,
     propellant_fraction: Number(el('ctrl-prop').value) / 100,
     wind_speed_mps: Number(el('ctrl-wind').value),
     wind_dir_deg: Number(el('ctrl-wind-dir').value),
@@ -315,6 +321,8 @@ function applyScenarioToControls(scenarioId) {
   if (!sc) return;
   const p = PLANET_PRESETS[sc.planet] ?? PLANET_PRESETS.earth;
   el('ctrl-planet').value = sc.planet;
+  el('ctrl-pad-mode').value = sc.pad_mode ?? 'fixed';
+  el('ctrl-engines').value = String(sc.engine_count ?? 1);
   el('ctrl-gravity').value = String(p.g0);
   el('ctrl-material').value = sc.material_preset;
   el('ctrl-prop').value = String(Math.round(sc.propellant_fraction * 100));
@@ -375,10 +383,15 @@ async function resetLiveSimulation() {
 
   liveVehicle = initPayload.vehicle;
   liveEnv = initPayload.environment;
-  model.setVehicleSpec({ ...liveVehicle, mode: 'v2' });
-  model.setPlanet(liveEnv.planet ?? cfg.planet);
+  model.setVehicleSpec({ ...liveVehicle, engine_count: cfg.engine_count, mode: 'v2' });
+  model.setEnvironmentMode({
+    planet: liveEnv.planet ?? cfg.planet,
+    padMode: liveEnv.pad_mode ?? cfg.pad_mode,
+    timeOfDay: el('ctrl-tod').value
+  });
   model.particles.reset();
   model.overlay.clearTrajectory();
+  audio.reset();
 
   const frame = parseSampleV2(initPayload.sample);
   liveFrame = frame;
@@ -712,9 +725,26 @@ el('ctrl-planet').onchange = () => {
   if (p.id === 'moon') {
     el('ctrl-wind').value = '0';
     el('ctrl-turb').value = '0';
+    el('ctrl-pad-mode').value = 'fixed';
   }
   syncSliderLabels();
-  model.setPlanet(p.id);
+  model.setEnvironmentMode({
+    planet: p.id,
+    padMode: el('ctrl-pad-mode').value,
+    timeOfDay: el('ctrl-tod').value
+  });
+};
+
+el('ctrl-pad-mode').onchange = () => {
+  model.setEnvironmentMode({ padMode: el('ctrl-pad-mode').value });
+};
+
+el('ctrl-tod').onchange = () => {
+  model.setEnvironmentMode({ timeOfDay: el('ctrl-tod').value });
+};
+
+el('ctrl-engines').onchange = () => {
+  model.setEngineCluster(Number(el('ctrl-engines').value) || 1);
 };
 
 el('ctrl-material').onchange = () => {
@@ -749,6 +779,13 @@ bindOverlayToggle('ov-forces', 'forces');
 bindOverlayToggle('ov-cutaway', 'cutaway');
 bindOverlayToggle('ov-trail', 'trail');
 bindOverlayToggle('ov-particles', 'particles');
+bindOverlayToggle('ov-corridor', 'glideSlope');
+
+el('ov-sound').onclick = () => {
+  const on = audio.toggle();
+  el('ov-sound').classList.toggle('active', on);
+  el('ov-sound').textContent = on ? 'Sound On' : 'Sound Off';
+};
 
 // Continuous 60 FPS Render & Particle Physics Loop
 function animate(now) {
@@ -779,6 +816,22 @@ function animate(now) {
   }
 
   model.stepVisuals(realDt * (playing ? Math.max(0.25, speedMul) : 0.25));
+  const activeFrame = appMode === 'live' ? liveFrame : replayCurrent;
+  if (activeFrame) {
+    const phys = activeFrame.physics;
+    const maxThrust = model.getRocketRig().spec.max_thrust_n ?? 75000;
+    const throttle = phys ? Math.min(1, phys.thrust_n / Math.max(1, maxThrust)) : 0;
+    audio.update({
+      throttle: playing ? throttle : 0,
+      rcsTorque: phys?.rcs_torque_body_nm ?? null,
+      windSpeedMps: phys?.wind_world_mps ? Math.hypot(...phys.wind_world_mps) : 0,
+      airDensity: phys?.air_density_kgm3 ?? 1.225,
+      distanceM: camera.position.distanceTo(activeFrame.position),
+      legDeploy: phys?.leg_deploy ?? 1,
+      groundContactN: phys?.ground_contact_n ?? 0,
+      outcome: activeFrame.outcome ?? null
+    });
+  }
   updateCamera(realDt);
   renderer.render(model.scene, camera);
   updateAxesGizmo();

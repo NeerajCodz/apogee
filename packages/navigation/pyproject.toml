@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apogee-navigation"
+version = "0.3.0"
+description = "Realistic 6-DOF sensor simulation and 15-state Error-State Extended Kalman Filter (ES-EKF) navigation for APOGEE"
+requires-python = ">=3.12,<3.13"
+dependencies = ["numpy"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["apogee_navigation*"]

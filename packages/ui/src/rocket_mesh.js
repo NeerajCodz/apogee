@@ -242,6 +242,18 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
     opacity: 0.88
   });
 
+  function setPropellantType(propellantType = 'kerolox') {
+    const isMeth = propellantType === 'methalox';
+    if (isMeth) {
+      rp1Mat.color.setHex(0x5ef2c8);
+      rp1Mat.emissive.setHex(0x0b4c42);
+    } else {
+      rp1Mat.color.setHex(0xe68b2e);
+      rp1Mat.emissive.setHex(0x4d2204);
+    }
+    rp1Mat.needsUpdate = true;
+  }
+
   const bulkheadMat = new MeshStandardMaterial({ color: 0x8e9aa6, metalness: 0.72, roughness: 0.35 });
   const beaconMat = new MeshStandardMaterial({
     color: 0xff4422,
@@ -386,7 +398,7 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
     finPivot.add(buildGridFin(isV1 ? scale * 0.95 : scale * 1.15, titaniumMat));
     mount.add(finPivot);
     root.add(mount);
-    gridFins.push({ pivot: finPivot, angle });
+    gridFins.push({ mount, housing, pivot: finPivot, angle });
   }
 
   // 6. Four Top Cold-Gas Nitrogen RCS Thruster Pods
@@ -417,6 +429,8 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
 
     root.add(pod);
     rcsPods.push({
+      pod,
+      angle,
       localPos: new Vector3(px, rcsY, pz),
       outwardDir: new Vector3(Math.cos(angle), 0, Math.sin(angle)),
       tangentDir: new Vector3(-Math.sin(angle), 0, Math.cos(angle))
@@ -463,17 +477,27 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   let engineUnits = [];
   let engineHealth = [1.0];
   let primaryExitRadius = R * 0.66;
+  let currentR = R;
+  let currentL = L;
+  let currentBellLen = bellLength;
+  let currentExpansionRatio = 16;
   const nozzleExitLocal = new Vector3(0, -bellLength, 0);
 
-  function rebuildEngineCluster(count = 1) {
+  function rebuildEngineCluster(count = 1, radiusM = currentR, bellLenM = currentBellLen, expansionRatio = currentExpansionRatio) {
     const normalizedCount = count === 9 ? 9 : count === 3 ? 3 : 1;
     engineCount = normalizedCount;
+    currentR = radiusM;
+    currentBellLen = bellLenM;
+    currentExpansionRatio = expansionRatio;
     while (gimbalPivot.children.length > 0) {
-      gimbalPivot.remove(gimbalPivot.children[0]);
+      const ch = gimbalPivot.children[0];
+      gimbalPivot.remove(ch);
+      ch.traverse?.(node => node.geometry?.dispose?.());
     }
     engineUnits = [];
-    const layout = getClusterLayout(engineCount, R, bellLength);
-    primaryExitRadius = layout[0].r * 0.66;
+    const expScale = Math.pow(Math.max(8, Math.min(40, expansionRatio)) / 16, 0.24);
+    const layout = getClusterLayout(engineCount, radiusM, bellLenM * expScale);
+    primaryExitRadius = layout[0].r * 0.66 * Math.min(1.22, expScale);
     nozzleExitLocal.set(0, -layout[0].len, 0);
 
     layout.forEach((slot, idx) => {
@@ -481,7 +505,7 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
       unitPivot.name = `engine_unit_${idx}`;
       unitPivot.position.set(slot.x, 0, slot.z);
 
-      const parts = buildEngineBell(slot.r, slot.len, inconelMat, titaniumMat, engineCount === 1);
+      const parts = buildEngineBell(slot.r * Math.min(1.22, expScale), slot.len, inconelMat, titaniumMat, engineCount === 1);
       unitPivot.add(parts.engine);
       gimbalPivot.add(unitPivot);
 
@@ -497,9 +521,9 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
     });
 
     // TVC hydraulic actuator rods
-    for (const [ax, az] of [[R * 0.56, 0], [0, R * 0.56]]) {
-      const tvcRod = new Mesh(new CylinderGeometry(R * 0.032, R * 0.032, bellLength * 0.55, 8), chromeMat);
-      tvcRod.position.set(ax, -bellLength * 0.28, az);
+    for (const [ax, az] of [[radiusM * 0.56, 0], [0, radiusM * 0.56]]) {
+      const tvcRod = new Mesh(new CylinderGeometry(radiusM * 0.032, radiusM * 0.032, bellLenM * 0.55, 8), chromeMat);
+      tvcRod.position.set(ax, -bellLenM * 0.28, az);
       tvcRod.rotation.z = ax ? 0.25 : 0;
       tvcRod.rotation.x = az ? -0.25 : 0;
       gimbalPivot.add(tvcRod);
@@ -512,72 +536,87 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   rebuildEngineCluster(spec.engine_count);
 
   // 9. Four Articulated Carbon-Fiber Landing Legs with Hydraulic Actuators
-  const legAttachY = -halfL + L * 0.04;
-  const upperActuatorY = -halfL + L * 0.28;
-  const footTargetY = spec.foot_z_m;
-  const footTargetR = spec.foot_radius_m;
+  const legsContainer = new Group();
+  legsContainer.name = 'landing_legs_container';
+  root.add(legsContainer);
 
-  const legHeightDrop = legAttachY - footTargetY;
-  const legRadialOut = Math.max(0.05, footTargetR - R * 1.02);
-  const legLen = Math.hypot(legRadialOut, legHeightDrop);
-  const deployedAngle = Math.atan2(legRadialOut, legHeightDrop);
+  let legAssemblies = [];
+  let deployedAngle = 0.5;
 
-  const legAssemblies = [];
-  for (let i = 0; i < 4; i++) {
-    const azimuth = (i * Math.PI) / 2;
-    const legRoot = new Group();
-    legRoot.rotation.y = azimuth;
-    root.add(legRoot);
-
-    const hinge = new Mesh(new BoxGeometry(R * 0.22, R * 0.22, R * 0.26), titaniumMat);
-    hinge.position.set(R * 1.04, legAttachY, 0);
-    legRoot.add(hinge);
-
-    const upperMount = new Vector3(R * 1.03, upperActuatorY, 0);
-    const upperBracket = new Mesh(new BoxGeometry(R * 0.16, R * 0.24, R * 0.2), titaniumMat);
-    upperBracket.position.copy(upperMount);
-    legRoot.add(upperBracket);
-
-    const pivot = new Group();
-    pivot.position.set(R * 1.04, legAttachY, 0);
-    legRoot.add(pivot);
-
-    const legShaft = new Mesh(new CylinderGeometry(R * 0.12, R * 0.065, legLen, 10), darkCarbonMat);
-    legShaft.position.set(0, -legLen * 0.5, 0);
-    legShaft.scale.set(0.58, 1, 1.45);
-    pivot.add(legShaft);
-
-    for (const sz of [-1, 1]) {
-      const diag = new Mesh(new CylinderGeometry(R * 0.032, R * 0.032, legLen * 0.72, 8), titaniumMat);
-      diag.position.set(0, -legLen * 0.38, sz * R * 0.12);
-      diag.rotation.x = sz * 0.14;
-      pivot.add(diag);
+  function rebuildLegs(lenM = L, radM = R, footRadM = spec.foot_radius_m, footZM = spec.foot_z_m) {
+    while (legsContainer.children.length > 0) {
+      const ch = legsContainer.children[0];
+      legsContainer.remove(ch);
+      ch.traverse?.(node => node.geometry?.dispose?.());
     }
+    legAssemblies = [];
+    const hL = lenM * 0.5;
+    const legAttachY = -hL + lenM * 0.04;
+    const upperActuatorY = -hL + lenM * 0.28;
+    const legHeightDrop = Math.max(0.4, legAttachY - footZM);
+    const legRadialOut = Math.max(0.15, footRadM - radM * 1.02);
+    const legLen = Math.hypot(legRadialOut, legHeightDrop);
+    deployedAngle = Math.atan2(legRadialOut, legHeightDrop);
 
-    const footPadGroup = new Group();
-    footPadGroup.position.set(0, -legLen, 0);
-    const padDisc = new Mesh(new CylinderGeometry(R * 0.24, R * 0.3, R * 0.08, 6), darkCarbonMat);
-    padDisc.position.y = R * 0.04;
-    const padRing = new Mesh(new CylinderGeometry(R * 0.15, R * 0.2, R * 0.09, 6), titaniumMat);
-    padRing.position.y = R * 0.085;
-    footPadGroup.add(padDisc, padRing);
-    pivot.add(footPadGroup);
+    for (let i = 0; i < 4; i++) {
+      const azimuth = (i * Math.PI) / 2;
+      const legRoot = new Group();
+      legRoot.rotation.y = azimuth;
+      legsContainer.add(legRoot);
 
-    const actuatorOuter = new Mesh(new CylinderGeometry(R * 0.055, R * 0.055, 1, 10), darkCarbonMat);
-    const actuatorInner = new Mesh(new CylinderGeometry(R * 0.036, R * 0.036, 1, 10), chromeMat);
-    legRoot.add(actuatorOuter, actuatorInner);
+      const hinge = new Mesh(new BoxGeometry(radM * 0.22, radM * 0.22, radM * 0.26), titaniumMat);
+      hinge.position.set(radM * 1.04, legAttachY, 0);
+      legRoot.add(hinge);
 
-    legAssemblies.push({
-      pivot,
-      footPadGroup,
-      upperMount,
-      actuatorOuter,
-      actuatorInner,
-      legLen,
-      hingePos: new Vector3(R * 1.04, legAttachY, 0),
-      deployedAngle
-    });
+      const upperMount = new Vector3(radM * 1.03, upperActuatorY, 0);
+      const upperBracket = new Mesh(new BoxGeometry(radM * 0.16, radM * 0.24, radM * 0.2), titaniumMat);
+      upperBracket.position.copy(upperMount);
+      legRoot.add(upperBracket);
+
+      const pivot = new Group();
+      pivot.position.set(radM * 1.04, legAttachY, 0);
+      legRoot.add(pivot);
+
+      const legShaft = new Mesh(new CylinderGeometry(radM * 0.12, radM * 0.065, legLen, 10), darkCarbonMat);
+      legShaft.position.set(0, -legLen * 0.5, 0);
+      legShaft.scale.set(0.58, 1, 1.45);
+      pivot.add(legShaft);
+
+      for (const sz of [-1, 1]) {
+        const diag = new Mesh(new CylinderGeometry(radM * 0.032, radM * 0.032, legLen * 0.72, 8), titaniumMat);
+        diag.position.set(0, -legLen * 0.38, sz * radM * 0.12);
+        diag.rotation.x = sz * 0.14;
+        pivot.add(diag);
+      }
+
+      const footPadGroup = new Group();
+      footPadGroup.position.set(0, -legLen, 0);
+      const padDisc = new Mesh(new CylinderGeometry(radM * 0.24, radM * 0.3, radM * 0.08, 6), darkCarbonMat);
+      padDisc.position.y = radM * 0.04;
+      const padRing = new Mesh(new CylinderGeometry(radM * 0.15, radM * 0.2, radM * 0.09, 6), titaniumMat);
+      padRing.position.y = radM * 0.085;
+      footPadGroup.add(padDisc, padRing);
+      pivot.add(footPadGroup);
+
+      const actuatorOuter = new Mesh(new CylinderGeometry(radM * 0.055, radM * 0.055, 1, 10), darkCarbonMat);
+      const actuatorInner = new Mesh(new CylinderGeometry(radM * 0.036, radM * 0.036, 1, 10), chromeMat);
+      legRoot.add(actuatorOuter, actuatorInner);
+
+      legAssemblies.push({
+        pivot,
+        footPadGroup,
+        upperMount,
+        actuatorOuter,
+        actuatorInner,
+        legLen,
+        hingePos: new Vector3(radM * 1.04, legAttachY, 0),
+        deployedAngle
+      });
+    }
+    enableShadows(legsContainer);
   }
+
+  rebuildLegs(L, R, spec.foot_radius_m, spec.foot_z_m);
 
   // Exact v1 replay.test.js invisible contact-datum nodes
   if (isV1) {
@@ -767,7 +806,95 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
   }
 
   function setEngineCluster(count = 1) {
-    rebuildEngineCluster(count);
+    rebuildEngineCluster(count, currentR, currentBellLen, currentExpansionRatio);
+  }
+
+  function setVehicleGeometry({
+    hullLengthM = currentL,
+    hullRadiusM = currentR,
+    legSpanM = null,
+    engineCluster = engineCount,
+    materialPreset = null,
+    propellantType = null,
+    gridFinAreaM2 = null,
+    expansionRatio = currentExpansionRatio
+  } = {}) {
+    const newL = Math.max(4.0, Math.min(30.0, Number(hullLengthM) || L));
+    const newR = Math.max(0.25, Math.min(2.0, Number(hullRadiusM) || R));
+    const newHalfL = newL * 0.5;
+    const scaleL = newL / L;
+    const scaleR = newR / R;
+    currentL = newL;
+    currentR = newR;
+
+    const newFootR = Math.max(newR * 1.6, Number(legSpanM) || (spec.foot_radius_m * scaleR));
+    const newBellLen = Math.max(0.35, bellLength * (0.45 + 0.55 * scaleR));
+    const newNozzleZ = -newHalfL - newBellLen;
+    const newFootZ = newNozzleZ - Math.max(0.35, 0.45 * scaleR);
+
+    spec.hull_length_m = newL;
+    spec.hull_radius_m = newR;
+    spec.nozzle_z_m = newNozzleZ;
+    spec.foot_z_m = newFootZ;
+    spec.foot_radius_m = newFootR;
+
+    bodyMesh.scale.set(scaleR, scaleL, scaleR);
+    accentCollar.scale.set(scaleR, scaleL, scaleR);
+    accentCollar.position.y = newHalfL - newL * 0.135;
+    stressBand.scale.set(scaleR, scaleL, scaleR);
+    stressBand.position.y = -newHalfL + newL * 0.095;
+
+    internalGroup.scale.set(scaleR, scaleL, scaleR);
+    interstage.scale.set(scaleR, scaleL, scaleR);
+    interstage.position.y = newHalfL - (newL * 0.11) * 0.5;
+    sepRing.scale.set(scaleR, scaleR, scaleR);
+    sepRing.position.y = newHalfL;
+
+    noseCone.scale.set(scaleR, scaleR, scaleR);
+    noseCone.position.y = newHalfL + noseH * scaleR * 0.36;
+    noseTip.scale.set(scaleR, scaleR, scaleR);
+    noseTip.position.y = newHalfL + noseH * scaleR * 0.72;
+    antenna.scale.set(scaleR, scaleR, scaleR);
+    antenna.position.y = newHalfL + (noseH * 0.72 + R * 0.42 + 0.16 * scale) * scaleR;
+    beacon.scale.set(scaleR, scaleR, scaleR);
+    beacon.position.y = newHalfL + (noseH * 0.72 + R * 0.42 + 0.34 * scale) * scaleR;
+
+    raceway.scale.set(scaleR, scaleL, scaleR);
+    raceway.position.set(newR * 0.98, 0, 0);
+    cryoPipe.scale.set(scaleR, scaleL, scaleR);
+    cryoPipe.position.set(newR * 1.03, -newL * 0.04, newR * 0.13);
+
+    octaweb.scale.set(scaleR, scaleL, scaleR);
+    octaweb.position.y = -newHalfL + (newL * 0.075) * 0.35;
+    heatShield.scale.set(scaleR, scaleR, scaleR);
+    heatShield.position.y = -newHalfL - newR * 0.06;
+    plasmaSheath.scale.set(scaleR, scaleL, scaleR);
+
+    const finScale = gridFinAreaM2 != null
+      ? Math.sqrt(Math.max(0.2, Number(gridFinAreaM2)) / 0.85)
+      : scaleR;
+    for (const gf of gridFins) {
+      gf.mount.position.set(Math.cos(gf.angle) * newR * 1.01, newL * 0.4, Math.sin(gf.angle) * newR * 1.01);
+      gf.housing.scale.setScalar(scaleR);
+      gf.pivot.scale.setScalar(finScale);
+    }
+
+    for (const rp of rcsPods) {
+      const px = Math.cos(rp.angle) * newR * 1.04;
+      const pz = Math.sin(rp.angle) * newR * 1.04;
+      const py = newL * 0.435;
+      rp.pod.position.set(px, py, pz);
+      rp.pod.scale.setScalar(scaleR);
+      rp.localPos.set(px, py, pz);
+    }
+
+    gimbalPivot.position.y = -newHalfL - newR * 0.02;
+    rebuildEngineCluster(engineCluster ?? engineCount, newR, newBellLen, expansionRatio ?? currentExpansionRatio);
+    rebuildLegs(newL, newR, newFootR, newFootZ);
+    setLegDeploy(currentDeploy);
+
+    if (materialPreset) setMaterialPreset(materialPreset);
+    if (propellantType) setPropellantType(propellantType);
   }
 
   function setEngineHealth(healthArray = []) {
@@ -921,6 +1048,8 @@ export function createRocketMesh(specInput = V2_DEFAULT_SPEC) {
     gimbalPivot,
     plasmaSheath,
     setMaterialPreset,
+    setPropellantType,
+    setVehicleGeometry,
     setAccentColor,
     setGhostStyle,
     setCutaway,

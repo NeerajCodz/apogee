@@ -70,7 +70,31 @@ export const MATERIAL_SPECS = {
 export const PROPELLANT_DENSITY = {
   lox: 1141, // kg/m^3
   rp1: 810,  // kg/m^3
+  ch4: 422,  // kg/m^3
   of_ratio: 2.56
+};
+
+export const PROPELLANT_SPECS = {
+  kerolox: {
+    id: 'kerolox',
+    label: 'LOX / RP-1 (Kerolox)',
+    oxidizer_density_kgm3: 1141,
+    fuel_density_kgm3: 810,
+    of_ratio: 2.56,
+    isp_sl_s: 282.0,
+    isp_vac_s: 311.0,
+    chamber_temp_k: 3400
+  },
+  methalox: {
+    id: 'methalox',
+    label: 'LOX / CH4 (Methalox)',
+    oxidizer_density_kgm3: 1141,
+    fuel_density_kgm3: 422,
+    of_ratio: 3.60,
+    isp_sl_s: 330.0,
+    isp_vac_s: 363.0,
+    chamber_temp_k: 3550
+  }
 };
 
 export const VEHICLE_DEFAULTS = {
@@ -455,6 +479,7 @@ export function createLiveSimulation(initialConfig = {}) {
     pad_mode: 'fixed',
     gravity_mps2: null,
     material_preset: 'al_li_2195',
+    propellant_type: 'kerolox',
     propellant_fraction: 0.65,
     wind_speed_mps: 4.5,
     wind_dir_deg: 35,
@@ -464,6 +489,13 @@ export function createLiveSimulation(initialConfig = {}) {
     initial_tilt_deg: 4.5,
     engine_count: 1,
     auto_engine_out_time_s: null,
+    use_ekf: false,
+    hull_length_m: null,
+    hull_radius_m: null,
+    wall_thickness_mm: null,
+    leg_span_m: null,
+    grid_fin_area_m2: null,
+    expansion_ratio: null,
     seed: 42,
     policy: 'autopilot',
     ...initialConfig
@@ -520,14 +552,18 @@ export function createLiveSimulation(initialConfig = {}) {
   }
 
   function buildVehicleMeta(massProps) {
+    const L = Number.isFinite(cfg.hull_length_m) ? cfg.hull_length_m : VEHICLE_DEFAULTS.hull_length_m;
+    const R = Number.isFinite(cfg.hull_radius_m) ? cfg.hull_radius_m : VEHICLE_DEFAULTS.hull_radius_m;
+    const footR = Number.isFinite(cfg.leg_span_m) ? cfg.leg_span_m : VEHICLE_DEFAULTS.foot_radius_m;
     return {
       name: VEHICLE_DEFAULTS.name,
       material_preset: massProps.material_preset,
-      hull_length_m: VEHICLE_DEFAULTS.hull_length_m,
-      hull_radius_m: VEHICLE_DEFAULTS.hull_radius_m,
-      nozzle_z_m: VEHICLE_DEFAULTS.nozzle_z_m,
-      foot_z_m: VEHICLE_DEFAULTS.foot_z_m,
-      foot_radius_m: VEHICLE_DEFAULTS.foot_radius_m,
+      propellant_type: cfg.propellant_type === 'methalox' ? 'methalox' : 'kerolox',
+      hull_length_m: L,
+      hull_radius_m: R,
+      nozzle_z_m: -(L * 0.5 + 0.75 * (R / 0.6)),
+      foot_z_m: -(L * 0.5 + 1.2 * (R / 0.6)),
+      foot_radius_m: footR,
       dry_mass_kg: massProps.dry_mass_kg,
       max_propellant_kg: VEHICLE_DEFAULTS.max_propellant_kg,
       max_thrust_n: massProps.max_thrust_n,
@@ -593,7 +629,18 @@ export function createLiveSimulation(initialConfig = {}) {
         stress_ratio: state.stressRatio,
         engine_health: state.engineHealth.slice(),
         leg_deploy: state.legDeploy,
-        ground_contact_n: state.groundContactN
+        ground_contact_n: state.groundContactN,
+        ekf_pos_m: state.ekfPos.slice(),
+        ekf_pos_error_m: Math.hypot(
+          state.ekfPos[0] - state.pos[0],
+          state.ekfPos[1] - state.pos[1],
+          state.ekfPos[2] - state.pos[2]
+        ),
+        ekf_vel_error_mps: state.ekfVelError,
+        ekf_sigma_m: state.ekfSigma,
+        ekf_wind_est_mps: state.ekfWindEst.slice(),
+        gps_healthy: state.gpsHealthy,
+        imu_healthy: state.imuHealthy
       }
     };
   }
@@ -642,6 +689,13 @@ export function createLiveSimulation(initialConfig = {}) {
       dynPressure: 0,
       mach: 0,
       groundContactN: 0,
+      ekfPos: cfg.initial_pos_m.slice(),
+      ekfBias: [0, 0, 0],
+      ekfSigma: cfg.use_ekf ? 0.55 : 0.15,
+      ekfVelError: cfg.use_ekf ? 0.12 : 0.0,
+      ekfWindEst: [Math.cos(rad) * cfg.wind_speed_mps * 0.85, Math.sin(rad) * cfg.wind_speed_mps * 0.85, 0],
+      gpsHealthy: true,
+      imuHealthy: true,
       landedTimer: 0,
       done: false,
       outcome: null
@@ -682,6 +736,20 @@ export function createLiveSimulation(initialConfig = {}) {
       const angle = Number.isFinite(opts.angleRad) ? opts.angleRad : rng() * Math.PI * 2;
       state.extraWindGust = [Math.cos(angle) * mag, Math.sin(angle) * mag, 0];
       return { ok: true, fault: 'wind_gust', gust_mps: state.extraWindGust.slice() };
+    }
+    if (faultType === 'gps_blackout') {
+      state.gpsHealthy = false;
+      return { ok: true, fault: 'gps_blackout', gps_healthy: false, imu_healthy: state.imuHealthy };
+    }
+    if (faultType === 'imu_spike') {
+      state.imuHealthy = false;
+      state.ekfSigma = Math.min(6.0, state.ekfSigma + 0.35);
+      return { ok: true, fault: 'imu_spike', gps_healthy: state.gpsHealthy, imu_healthy: false };
+    }
+    if (faultType === 'restore') {
+      state.gpsHealthy = true;
+      state.imuHealthy = true;
+      return { ok: true, fault: 'restore', gps_healthy: true, imu_healthy: true };
     }
     return { ok: false, reason: 'unknown_fault' };
   }
@@ -880,7 +948,11 @@ export function createLiveSimulation(initialConfig = {}) {
       const nEng = state.engineHealth.length;
       const activeRatio = state.engineHealth.reduce((acc, v) => acc + v, 0) / Math.max(1, nEng);
       const pRatio = clamp(atm.pressure_pa / 101325, 0, 1);
-      const isp = VEHICLE_DEFAULTS.isp_vac_s - (VEHICLE_DEFAULTS.isp_vac_s - VEHICLE_DEFAULTS.isp_sl_s) * pRatio;
+      const propSpec = PROPELLANT_SPECS[cfg.propellant_type] ?? PROPELLANT_SPECS.kerolox;
+      const expBonus = Number.isFinite(cfg.expansion_ratio)
+        ? 1 + (clamp(cfg.expansion_ratio, 8, 40) - 16) * 0.0025 * (1 - pRatio * 0.7)
+        : 1.0;
+      const isp = (propSpec.isp_vac_s - (propSpec.isp_vac_s - propSpec.isp_sl_s) * pRatio) * expBonus;
       const groundEffect = altAgl < 10 ? 1 + 0.08 * Math.pow(1 - altAgl / 10, 2) : 1.0;
 
       if (state.propKg > 0 && state.throttle > 0.01 && activeRatio > 0.01) {
@@ -1089,6 +1161,39 @@ export function createLiveSimulation(initialConfig = {}) {
       ]);
 
       state.time += h;
+
+      // Simulated 15-state Error-State EKF navigation estimator (drift on GPS blackout, convergence on GPS lock)
+      if (cfg.use_ekf) {
+        if (state.gpsHealthy) {
+          const kCorr = 1 - Math.exp(-h * 2.8);
+          state.ekfBias[0] = state.ekfBias[0] * (1 - kCorr) + randn(rng) * 0.055 * Math.sqrt(h);
+          state.ekfBias[1] = state.ekfBias[1] * (1 - kCorr) + randn(rng) * 0.055 * Math.sqrt(h);
+          state.ekfBias[2] = state.ekfBias[2] * (1 - kCorr) + randn(rng) * 0.032 * Math.sqrt(h);
+          const targetSig = state.imuHealthy ? 0.38 : 0.72;
+          state.ekfSigma += (targetSig - state.ekfSigma) * (1 - Math.exp(-h * 2.4));
+        } else {
+          // Pure IMU dead-reckoning drift + growing 1-sigma covariance under GPS blackout
+          state.ekfBias[0] += randn(rng) * 0.32 * Math.sqrt(h) + 0.14 * h;
+          state.ekfBias[1] += randn(rng) * 0.32 * Math.sqrt(h) - 0.11 * h;
+          state.ekfBias[2] += randn(rng) * 0.12 * Math.sqrt(h);
+          state.ekfSigma = Math.min(7.5, state.ekfSigma + (0.48 + 0.12 * state.ekfSigma) * h);
+        }
+        state.ekfPos = [
+          state.pos[0] + state.ekfBias[0],
+          state.pos[1] + state.ekfBias[1],
+          Math.max(0, state.pos[2] + state.ekfBias[2])
+        ];
+        state.ekfVelError = (state.gpsHealthy ? 0.14 : 0.58) * (0.75 + 0.5 * Math.abs(randn(rng) * 0.35));
+        const kw = 1 - Math.exp(-h * 0.6);
+        state.ekfWindEst[0] += (state.windWorld[0] - state.ekfWindEst[0]) * kw;
+        state.ekfWindEst[1] += (state.windWorld[1] - state.ekfWindEst[1]) * kw;
+        state.ekfWindEst[2] += (state.windWorld[2] - state.ekfWindEst[2]) * kw;
+      } else {
+        state.ekfPos = state.pos.slice();
+        state.ekfSigma = 0.15;
+        state.ekfVelError = 0.0;
+        state.ekfWindEst = state.windWorld.slice();
+      }
 
       // Check landing / crash / out-of-bounds termination
       const bodyUp = quatRotateVec(state.quat, [0, 0, 1]);
@@ -1371,5 +1476,555 @@ export function runArenaComparison(config = {}) {
     seed,
     winner: bestPolicy,
     policies: results
+  };
+}
+
+// ============================================================================
+// PHASE 3 CLIENT FALLBACK SOLVERS: VEHICLE ARCHITECT, FORENSICS & MONTE CARLO
+// ============================================================================
+
+export function designCustomVehicle(params = {}) {
+  const hullLengthM = clamp(Number(params.hull_length_m ?? params.hullLengthM ?? 12.0), 6.0, 24.0);
+  const hullRadiusM = clamp(Number(params.hull_radius_m ?? params.hullRadiusM ?? 0.6), 0.3, 1.4);
+  const wallMm = clamp(Number(params.wall_thickness_mm ?? params.wallThicknessMm ?? 5.5), 2.0, 12.0);
+  const wallM = wallMm / 1000;
+  const matId = params.material_preset ?? params.materialPreset ?? 'al_li_2195';
+  const mat = MATERIAL_SPECS[matId] ?? MATERIAL_SPECS.al_li_2195;
+  const propType = (params.propellant_type ?? params.propellantType) === 'methalox' ? 'methalox' : 'kerolox';
+  const propSpec = PROPELLANT_SPECS[propType];
+  const engineClusterRaw = Number(params.engine_cluster ?? params.engineCluster ?? 1);
+  const engineCluster = engineClusterRaw === 9 ? 9 : engineClusterRaw === 3 ? 3 : 1;
+  const expansionRatio = clamp(Number(params.expansion_ratio ?? params.expansionRatio ?? 16), 8, 40);
+  const legSpanM = clamp(Number(params.leg_span_m ?? params.legSpanM ?? 2.4), 1.5, 5.0);
+  const gridFinAreaM2 = clamp(Number(params.grid_fin_area_m2 ?? params.gridFinAreaM2 ?? 0.85), 0.3, 2.0);
+  const propFrac = clamp(Number(params.propellant_fraction ?? params.propellantFraction ?? 0.72), 0.1, 1.0);
+  const planetId = params.planet ?? 'earth';
+  const planet = PLANET_PRESETS[planetId] ?? PLANET_PRESETS.earth;
+
+  const halfL = hullLengthM * 0.5;
+
+  // Component mass breakdown (analytical structural + propulsion scaling)
+  const shellVol = 2 * Math.PI * hullRadiusM * hullLengthM * wallM;
+  const hull_kg = shellVol * mat.density_kgm3;
+  const domeVol = 3 * 2 * Math.PI * hullRadiusM * hullRadiusM * (wallM * 1.15);
+  const tanks_kg = domeVol * mat.density_kgm3 + 0.08 * hull_kg;
+  const avionics_kg = 115 + 3.2 * hullLengthM;
+  const grid_fins_kg = 118 * gridFinAreaM2;
+  const engineScale = Math.pow(hullRadiusM / 0.6, 1.25);
+  const singleEngineKg = (engineCluster === 1 ? 310 : engineCluster === 3 ? 135 : 68) * engineScale * (1 + (expansionRatio - 16) * 0.006);
+  const engines_kg = singleEngineKg * engineCluster + 110 * Math.pow(hullRadiusM / 0.6, 1.5);
+  const legs_kg = 4 * (42 * (legSpanM / 2.4) * (0.7 + 0.3 * (hullRadiusM / 0.6)));
+
+  const dry_mass_kg = hull_kg + tanks_kg + avionics_kg + grid_fins_kg + engines_kg + legs_kg;
+
+  // Propellant tank capacity & mixture density
+  const tankRadius = hullRadiusM * 0.90;
+  const usableTankLen = hullLengthM * 0.66;
+  const usableVol = Math.PI * tankRadius * tankRadius * usableTankLen;
+  const of = propSpec.of_ratio;
+  const bulkPropDensity = (1 + of) / (of / propSpec.oxidizer_density_kgm3 + 1 / propSpec.fuel_density_kgm3);
+  const max_propellant_kg = Math.max(400, usableVol * bulkPropDensity * 0.42);
+  const propellant_kg = max_propellant_kg * propFrac;
+  const wet_mass_kg = dry_mass_kg + propellant_kg;
+
+  // Engine thrust & Isp with nozzle expansion ratio correction
+  const expVacGain = 1 + (expansionRatio - 16) * 0.0032;
+  const expSlPenalty = expansionRatio > 24 ? 1 - (expansionRatio - 24) * 0.0028 : 1.0;
+  const isp_sl_s = propSpec.isp_sl_s * expSlPenalty;
+  const isp_vac_s = propSpec.isp_vac_s * expVacGain;
+  const clusterThrustMul = engineCluster === 9 ? 2.15 : engineCluster === 3 ? 1.45 : 1.0;
+  const max_thrust_n = mat.max_thrust_n * clusterThrustMul * Math.pow(hullRadiusM / 0.6, 1.35) * (propType === 'methalox' ? 1.12 : 1.0);
+
+  // CoM (wet & dry), CoP, static margin, and inertia tensor via Parallel Axis Theorem
+  const dryParts = [
+    { m: hull_kg + tanks_kg, z: 0.0, ixx: ((hull_kg + tanks_kg) * (6 * hullRadiusM * hullRadiusM + hullLengthM * hullLengthM)) / 12, izz: (hull_kg + tanks_kg) * hullRadiusM * hullRadiusM },
+    { m: avionics_kg, z: halfL * 0.88, ixx: 16, izz: 22 },
+    { m: grid_fins_kg, z: halfL * 0.80, ixx: 20, izz: 35 },
+    { m: engines_kg, z: -halfL * 0.96, ixx: 36, izz: 42 },
+    { m: legs_kg, z: -halfL * 0.90, ixx: 85 * (legSpanM / 2.4), izz: 130 * (legSpanM / 2.4) }
+  ];
+  const com_dry_z_m = dryParts.reduce((s, c) => s + c.m * c.z, 0) / dry_mass_kg;
+
+  const lox_kg = (propellant_kg * of) / (1 + of);
+  const fuel_kg = propellant_kg / (1 + of);
+  const propParts = [
+    ...dryParts,
+    { m: lox_kg, z: hullLengthM * (0.04 + 0.16 * propFrac), ixx: (lox_kg * (3 * tankRadius * tankRadius + Math.pow(usableTankLen * 0.5 * propFrac, 2))) / 12, izz: 0.5 * lox_kg * tankRadius * tankRadius },
+    { m: fuel_kg, z: hullLengthM * (-0.34 + 0.15 * propFrac), ixx: (fuel_kg * (3 * tankRadius * tankRadius + Math.pow(usableTankLen * 0.5 * propFrac, 2))) / 12, izz: 0.5 * fuel_kg * tankRadius * tankRadius }
+  ];
+  const com_wet_z_m = propParts.reduce((s, c) => s + c.m * c.z, 0) / wet_mass_kg;
+
+  let Ixx = 0;
+  let Izz = 0;
+  for (const c of propParts) {
+    const dz = c.z - com_wet_z_m;
+    Ixx += c.ixx + c.m * dz * dz;
+    Izz += c.izz;
+  }
+
+  // Retro-descent CoP driven upward by grid fins
+  const cop_z_m = halfL * (0.22 + 0.20 * Math.min(1.6, gridFinAreaM2 / 0.85));
+  const static_margin_wet_m = cop_z_m - com_wet_z_m;
+  const static_margin_dry_m = cop_z_m - com_dry_z_m;
+
+  const twr_wet = max_thrust_n / (wet_mass_kg * planet.g0);
+  const twr_dry = max_thrust_n / (dry_mass_kg * planet.g0);
+  const effIsp = planet.rho0 > 0.1 ? (0.45 * isp_sl_s + 0.55 * isp_vac_s) : isp_vac_s;
+  const delta_v_mps = effIsp * 9.80665 * Math.log(wet_mass_kg / Math.max(1, dry_mass_kg));
+
+  // Structural bending + axial compression safety factor under 4.5g max-Q load
+  const areaWall = 2 * Math.PI * hullRadiusM * wallM;
+  const sectionMod = Math.PI * hullRadiusM * hullRadiusM * wallM;
+  const axialLoadN = max_thrust_n * 1.15 + wet_mass_kg * 9.80665 * 2.0;
+  const aeroMomentNm = 0.5 * 1.225 * 900 * (2 * hullRadiusM * hullLengthM) * 0.25 * (hullLengthM * 0.28);
+  const peakStressMpa = (axialLoadN / Math.max(1e-5, areaWall) + aeroMomentNm / Math.max(1e-5, sectionMod)) / 1e6;
+  const max_bending_safety_factor = clamp(mat.yield_mpa / Math.max(1, peakStressMpa), 0.4, 25.0);
+
+  const nozzle_z_m = -halfL - 0.75 * (hullRadiusM / 0.6);
+  const foot_z_m = nozzle_z_m - 0.45 * (hullRadiusM / 0.6);
+
+  return {
+    params: {
+      hull_length_m: hullLengthM,
+      hull_radius_m: hullRadiusM,
+      wall_thickness_mm: wallMm,
+      material_preset: mat.id,
+      propellant_type: propType,
+      engine_cluster: engineCluster,
+      expansion_ratio: expansionRatio,
+      leg_span_m: legSpanM,
+      grid_fin_area_m2: gridFinAreaM2,
+      propellant_fraction: propFrac,
+      planet: planet.id
+    },
+    mass_breakdown_kg: {
+      hull_kg,
+      tanks_kg,
+      avionics_kg,
+      grid_fins_kg,
+      engines_kg,
+      legs_kg,
+      propellant_kg
+    },
+    dry_mass_kg,
+    propellant_kg,
+    max_propellant_kg,
+    wet_mass_kg,
+    com_wet_z_m,
+    com_dry_z_m,
+    cop_z_m,
+    static_margin_wet_m,
+    static_margin_dry_m,
+    inertia_wet_kgm2: [Ixx, Ixx, Math.max(80, Izz)],
+    max_thrust_n,
+    isp_sl_s,
+    isp_vac_s,
+    twr_wet,
+    twr_dry,
+    delta_v_mps,
+    max_bending_safety_factor,
+    vehicle_spec: {
+      name: `Custom ${mat.label.split(' ')[0]} ${propType === 'methalox' ? 'CH4' : 'RP-1'}`,
+      material_preset: mat.id,
+      propellant_type: propType,
+      hull_length_m: hullLengthM,
+      hull_radius_m: hullRadiusM,
+      nozzle_z_m,
+      foot_z_m,
+      foot_radius_m: legSpanM,
+      dry_mass_kg,
+      max_propellant_kg,
+      max_thrust_n,
+      engine_count: engineCluster
+    }
+  };
+}
+
+export function analyzeFlightRecording(recording = {}) {
+  const samples = Array.isArray(recording.samples) ? recording.samples : [];
+  if (samples.length < 2) {
+    return {
+      grade: 'F',
+      score: 0,
+      outcome: 'insufficient_data',
+      duration_s: 0,
+      sample_count: samples.length,
+      delta_v: { total_expended_mps: 0, gravity_loss_mps: 0, drag_loss_mps: 0, steering_loss_mps: 0, net_velocity_change_mps: 0 },
+      mass_audit: { initial_mass_kg: 0, final_mass_kg: 0, recorded_delta_m_kg: 0, integrated_burn_kg: 0, discrepancy_pct: 0, monotonic_ok: true },
+      envelope: {},
+      ekf: { has_ekf: false, pos_rmse_m: 0, vel_rmse_mps: 0, max_pos_error_m: 0, gps_blackout_s: 0 },
+      anomalies: []
+    };
+  }
+
+  let totalDv = 0;
+  let gravityLoss = 0;
+  let dragLoss = 0;
+  let steeringLoss = 0;
+  let integratedBurnKg = 0;
+  let monotonicOk = true;
+  let peakG = 0;
+  let maxQ = 0;
+  let peakNozzleK = 300;
+  let peakHullK = 300;
+  let peakStress = 0;
+  let peakSlosh = 0;
+  let maxTiltDeg = 0;
+  let ekfPosSq = 0;
+  let ekfVelSq = 0;
+  let ekfCount = 0;
+  let ekfMaxErr = 0;
+  let gpsBlackoutS = 0;
+
+  const anomalies = [];
+  const seenAnomaly = new Set();
+  const addAnomaly = (code, time_s, severity, detail) => {
+    if (seenAnomaly.has(code)) return;
+    seenAnomaly.add(code);
+    anomalies.push({ code, time_s, severity, detail });
+  };
+
+  const firstPos = samples[0].rocket?.position_m ?? [0, 0, 0];
+  const lastPos = samples.at(-1).rocket?.position_m ?? [0, 0, 0];
+  let v0 = [0, 0, 0];
+  let vEnd = [0, 0, 0];
+  const footZ = recording.vehicle?.foot_z_m ?? VEHICLE_DEFAULTS.foot_z_m;
+
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const p = s.physics ?? {};
+    const t = Number(s.time_s ?? i * 0.05);
+    const q = s.rocket?.orientation_wxyz ?? [1, 0, 0, 0];
+    const up = quatRotateVec(q, [0, 0, 1]);
+    const tiltDeg = (Math.acos(clamp(up[2], -1, 1)) * 180) / Math.PI;
+    if (tiltDeg > maxTiltDeg) maxTiltDeg = tiltDeg;
+
+    const gLoad = Number(p.g_load ?? 1.0);
+    const qPa = Number(p.dynamic_pressure_pa ?? 0);
+    const nozK = Number(p.nozzle_temp_k ?? 310);
+    const hullK = Number(p.hull_temp_k ?? 300);
+    const stress = Number(p.stress_ratio ?? 0);
+    const slosh = Array.isArray(p.slosh_xy_m) ? Math.hypot(p.slosh_xy_m[0] || 0, p.slosh_xy_m[1] || 0) : 0;
+
+    if (gLoad > peakG) peakG = gLoad;
+    if (qPa > maxQ) maxQ = qPa;
+    if (nozK > peakNozzleK) peakNozzleK = nozK;
+    if (hullK > peakHullK) peakHullK = hullK;
+    if (stress > peakStress) peakStress = stress;
+    if (slosh > peakSlosh) peakSlosh = slosh;
+
+    if (Number.isFinite(p.ekf_pos_error_m)) {
+      ekfPosSq += p.ekf_pos_error_m * p.ekf_pos_error_m;
+      ekfVelSq += (p.ekf_vel_error_mps || 0) * (p.ekf_vel_error_mps || 0);
+      ekfCount++;
+      if (p.ekf_pos_error_m > ekfMaxErr) ekfMaxErr = p.ekf_pos_error_m;
+      if (p.ekf_pos_error_m > 3.5) {
+        addAnomaly('ekf_divergence', t, 'high', `EKF position error reached ${p.ekf_pos_error_m.toFixed(2)} m`);
+      }
+    }
+    if (p.gps_healthy === false) {
+      addAnomaly('gps_blackout', t, 'medium', 'GPS / Optical beacon dropout detected; inertial dead-reckoning active');
+    }
+    if ((p.propellant_kg ?? 1) <= 0.2 && (p.thrust_n ?? 0) < 10 && i < samples.length - 5) {
+      addAnomaly('propellant_exhaustion', t, 'critical', 'Propellant depleted prior to touchdown');
+    }
+    if (Array.isArray(p.gimbal_rad) && (Math.abs(p.gimbal_rad[0]) > 0.165 || Math.abs(p.gimbal_rad[1]) > 0.165)) {
+      addAnomaly('tvc_saturation', t, 'medium', 'TVC gimbal hit saturation envelope (>9.5°)');
+    }
+    if (stress > 0.85) {
+      addAnomaly('structural_overstress', t, 'high', `Airframe stress ratio reached ${(stress * 100).toFixed(0)}% of yield`);
+    }
+    if (nozK > 2150 || hullK > 1100) {
+      addAnomaly('thermal_limit', t, 'high', `Thermal threshold exceeded (Nozzle ${Math.round(nozK)}K / Hull ${Math.round(hullK)}K)`);
+    }
+    if (tiltDeg > 28) {
+      addAnomaly('excessive_tilt', t, 'high', `Attitude tilt excursion reached ${tiltDeg.toFixed(1)}°`);
+    }
+
+    if (i > 0) {
+      const prev = samples[i - 1];
+      const dt = Math.max(1e-4, t - Number(prev.time_s ?? (i - 1) * 0.05));
+      const p0 = prev.rocket?.position_m ?? firstPos;
+      const p1 = s.rocket?.position_m ?? lastPos;
+      const vel = [(p1[0] - p0[0]) / dt, (p1[1] - p0[1]) / dt, (p1[2] - p0[2]) / dt];
+      if (i === 1) v0 = vel;
+      vEnd = vel;
+
+      const mass = Math.max(100, Number(p.mass_kg ?? 2500));
+      const thrust = Math.max(0, Number(p.thrust_n ?? 0));
+      const gMag = Math.abs(p.gravity_world_mps2?.[2] ?? 9.80665);
+      const dragVec = p.drag_world_n ?? [0, 0, 0];
+      const dragMag = Math.hypot(dragVec[0], dragVec[1], dragVec[2]);
+
+      const dDv = (thrust / mass) * dt;
+      totalDv += dDv;
+      if (thrust > 50) {
+        const cosTilt = clamp(up[2], 0, 1);
+        gravityLoss += gMag * dt * 0.72;
+        steeringLoss += dDv * (1 - cosTilt);
+      }
+      dragLoss += (dragMag / mass) * dt;
+      integratedBurnKg += (thrust / (296 * 9.80665)) * dt;
+
+      if (p.gps_healthy === false) gpsBlackoutS += dt;
+      if (Number.isFinite(p.mass_kg) && Number.isFinite(prev.physics?.mass_kg) && p.mass_kg > prev.physics.mass_kg + 1.0) {
+        monotonicOk = false;
+      }
+    }
+  }
+
+  const netDv = Math.hypot(vEnd[0] - v0[0], vEnd[1] - v0[1], vEnd[2] - v0[2]);
+  const initialMass = Number(samples[0].physics?.mass_kg ?? 0);
+  const finalMass = Number(samples.at(-1).physics?.mass_kg ?? 0);
+  const recordedDeltaM = Math.max(0, initialMass - finalMass);
+  const discrepancyPct = recordedDeltaM > 1
+    ? (Math.abs(recordedDeltaM - integratedBurnKg) / recordedDeltaM) * 100
+    : 0;
+
+  const outcome = samples.at(-1).outcome ?? 'in_flight';
+  const tdError = Math.hypot(lastPos[0], lastPos[1]);
+  const tdSpeed = Math.hypot(vEnd[0], vEnd[1], vEnd[2]);
+  if (outcome === 'crashed' || tdSpeed > 4.2) {
+    addAnomaly('hard_touchdown', Number(samples.at(-1).time_s ?? 0), 'critical', `Touchdown impact velocity ${tdSpeed.toFixed(2)} m/s`);
+  }
+
+  // Composite mission grade (0-100)
+  let score = outcome === 'landed' ? 96 : outcome === 'in_flight' ? 72 : 28;
+  score -= Math.min(24, tdError * 2.2);
+  score -= Math.min(18, Math.max(0, tdSpeed - 0.8) * 4.5);
+  score -= Math.min(15, Math.max(0, peakG - 3.0) * 4.0);
+  score -= anomalies.filter(a => a.severity === 'critical').length * 18;
+  score -= anomalies.filter(a => a.severity === 'high').length * 7;
+  score = clamp(Math.round(score), 0, 100);
+
+  const grade = score >= 93 ? 'A+' : score >= 85 ? 'A' : score >= 74 ? 'B' : score >= 60 ? 'C' : 'F';
+
+  return {
+    grade,
+    score,
+    outcome,
+    duration_s: Math.max(0, Number(samples.at(-1).time_s ?? 0) - Number(samples[0].time_s ?? 0)),
+    sample_count: samples.length,
+    foot_z_m: footZ,
+    delta_v: {
+      total_expended_mps: totalDv,
+      gravity_loss_mps: Math.min(totalDv, gravityLoss),
+      drag_loss_mps: dragLoss,
+      steering_loss_mps: steeringLoss,
+      net_velocity_change_mps: netDv
+    },
+    mass_audit: {
+      initial_mass_kg: initialMass,
+      final_mass_kg: finalMass,
+      recorded_delta_m_kg: recordedDeltaM,
+      integrated_burn_kg: integratedBurnKg,
+      discrepancy_pct: discrepancyPct,
+      monotonic_ok: monotonicOk
+    },
+    envelope: {
+      peak_g_load: peakG,
+      max_q_pa: maxQ,
+      peak_nozzle_temp_k: peakNozzleK,
+      peak_hull_temp_k: peakHullK,
+      peak_stress_ratio: peakStress,
+      peak_slosh_m: peakSlosh,
+      max_tilt_deg: maxTiltDeg,
+      touchdown_speed_mps: tdSpeed,
+      touchdown_error_m: tdError
+    },
+    ekf: {
+      has_ekf: ekfCount > 0,
+      pos_rmse_m: ekfCount > 0 ? Math.sqrt(ekfPosSq / ekfCount) : 0,
+      vel_rmse_mps: ekfCount > 0 ? Math.sqrt(ekfVelSq / ekfCount) : 0,
+      max_pos_error_m: ekfMaxErr,
+      gps_blackout_s: gpsBlackoutS
+    },
+    anomalies
+  };
+}
+
+export function exportRecordingCsv(recording = {}) {
+  const samples = Array.isArray(recording.samples) ? recording.samples : [];
+  const header = 'time_s,x_m,y_m,z_m,mass_kg,propellant_kg,thrust_n,g_load,dynamic_pressure_pa,nozzle_temp_k,stress_ratio,ekf_pos_error_m,outcome';
+  const rows = samples.map(s => {
+    const pos = s.rocket?.position_m ?? [0, 0, 0];
+    const p = s.physics ?? {};
+    return [
+      (s.time_s ?? 0).toFixed(3),
+      (pos[0] ?? 0).toFixed(3),
+      (pos[1] ?? 0).toFixed(3),
+      (pos[2] ?? 0).toFixed(3),
+      (p.mass_kg ?? 0).toFixed(2),
+      (p.propellant_kg ?? 0).toFixed(2),
+      (p.thrust_n ?? 0).toFixed(1),
+      (p.g_load ?? 0).toFixed(3),
+      (p.dynamic_pressure_pa ?? 0).toFixed(1),
+      (p.nozzle_temp_k ?? 0).toFixed(1),
+      (p.stress_ratio ?? 0).toFixed(4),
+      (p.ekf_pos_error_m ?? 0).toFixed(3),
+      s.outcome ?? ''
+    ].join(',');
+  });
+  return [header, ...rows].join('\n');
+}
+
+function percentile(sortedArr, p) {
+  if (!sortedArr.length) return 0;
+  const idx = clamp((p / 100) * (sortedArr.length - 1), 0, sortedArr.length - 1);
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sortedArr[lo];
+  return sortedArr[lo] + (sortedArr[hi] - sortedArr[lo]) * (idx - lo);
+}
+
+export function runMonteCarloClient(config = {}) {
+  const nTrials = clamp(Math.round(Number(config.n_trials ?? config.trials ?? 16)), 4, 60);
+  const policy = config.policy ?? 'gfold';
+  const scenarioKey = config.scenario ?? 'windy_earth';
+  const baseSeed = Number.isFinite(config.seed) ? config.seed : 1000;
+
+  const scenarioMap = {
+    windy_earth: { planet: 'earth', pad_mode: 'fixed', wind: 8.5, turb: 0.45, engine_count: 1, use_ekf: false, faultProb: 0.0 },
+    droneship: { planet: 'earth', pad_mode: 'droneship', wind: 9.0, turb: 0.42, engine_count: 3, use_ekf: false, faultProb: 0.0 },
+    engine_out: { planet: 'earth', pad_mode: 'fixed', wind: 6.5, turb: 0.30, engine_count: 3, use_ekf: false, faultProb: 0.85 },
+    ekf_noisy: { planet: 'earth', pad_mode: 'fixed', wind: 7.5, turb: 0.38, engine_count: 1, use_ekf: true, faultProb: 0.25 }
+  };
+  const sc = scenarioMap[scenarioKey] ?? scenarioMap.windy_earth;
+
+  const runs = [];
+  const failureCounts = {};
+  let landedCount = 0;
+
+  for (let i = 0; i < nTrials; i++) {
+    const seed = baseSeed + i * 7;
+    const rng = mulberry32(seed);
+    const windSpeed = Math.max(0, sc.wind + randn(rng) * 3.0);
+    const windDir = rng() * 360;
+    const initX = 10 + randn(rng) * 8.5;
+    const initY = -6 + randn(rng) * 8.5;
+    const initZ = 66 + randn(rng) * 9.0;
+    const propFrac = clamp(0.70 + randn(rng) * 0.08, 0.42, 0.94);
+    const tiltDeg = clamp(5.0 + randn(rng) * 3.2, 0, 16);
+    const triggerEngineOut = sc.engine_count > 1 && rng() < sc.faultProb ? (1.4 + rng() * 1.5) : null;
+
+    const sim = createLiveSimulation({
+      planet: sc.planet,
+      pad_mode: sc.pad_mode,
+      material_preset: config.material_preset ?? 'al_li_2195',
+      propellant_type: config.propellant_type ?? 'kerolox',
+      propellant_fraction: propFrac,
+      engine_count: sc.engine_count,
+      wind_speed_mps: windSpeed,
+      wind_dir_deg: windDir,
+      turbulence: sc.turb,
+      initial_pos_m: [initX, initY, initZ],
+      initial_vel_mps: [-initX * 0.18 + randn(rng) * 0.9, -initY * 0.18 + randn(rng) * 0.9, -13.8 + randn(rng) * 1.8],
+      initial_tilt_deg: tiltDeg,
+      auto_engine_out_time_s: triggerEngineOut,
+      use_ekf: sc.use_ekf,
+      seed,
+      policy
+    });
+
+    if (sc.use_ekf && rng() < 0.35) {
+      sim.injectFault('gps_blackout');
+    }
+
+    let peakG = 1.0;
+    let res = { done: false, outcome: null };
+    const previewTrail = [];
+    for (let k = 0; k < 680; k++) {
+      res = sim.step(0.06, policy);
+      const st = sim.getState();
+      if (st.gLoad > peakG) peakG = st.gLoad;
+      if (k % 5 === 0 || res.done) {
+        previewTrail.push([st.pos[0], st.pos[1], st.pos[2]]);
+      }
+      if (res.done) break;
+    }
+
+    const st = sim.getState();
+    const outcome = res.outcome ?? 'timeout';
+    if (outcome === 'landed') {
+      landedCount++;
+    } else {
+      const cause = st.propKg <= 0.5 ? 'propellant_exhaustion'
+        : Math.hypot(st.vel[0], st.vel[1], st.vel[2]) > 4.2 ? 'hard_touchdown'
+        : outcome === 'out_of_bounds' ? 'lateral_divergence'
+        : 'attitude_tip_over';
+      failureCounts[cause] = (failureCounts[cause] || 0) + 1;
+    }
+
+    const errM = Math.hypot(st.pos[0], st.pos[1]);
+    const fuelPct = (st.propKg / VEHICLE_DEFAULTS.max_propellant_kg) * 100;
+    runs.push({
+      seed,
+      x_m: st.pos[0],
+      y_m: st.pos[1],
+      error_m: errM,
+      outcome,
+      fuel_pct: fuelPct,
+      vz_mps: Math.abs(st.vel[2]),
+      peak_g: peakG,
+      flight_time_s: st.time,
+      trail_sim: previewTrail
+    });
+  }
+
+  const errorsSorted = runs.map(r => r.error_m).sort((a, b) => a - b);
+  const fuelSorted = runs.map(r => r.fuel_pct).sort((a, b) => a - b);
+  const vzSorted = runs.map(r => r.vz_mps).sort((a, b) => a - b);
+
+  // 2x2 Landing Dispersion Covariance + 95% confidence ellipse (chi^2_2,0.95 = 5.991)
+  const meanX = runs.reduce((s, r) => s + r.x_m, 0) / runs.length;
+  const meanY = runs.reduce((s, r) => s + r.y_m, 0) / runs.length;
+  let cxx = 0, cyy = 0, cxy = 0;
+  for (const r of runs) {
+    const dx = r.x_m - meanX;
+    const dy = r.y_m - meanY;
+    cxx += dx * dx;
+    cyy += dy * dy;
+    cxy += dx * dy;
+  }
+  const denom = Math.max(1, runs.length - 1);
+  cxx /= denom;
+  cyy /= denom;
+  cxy /= denom;
+
+  const trace = cxx + cyy;
+  const det = Math.max(0, cxx * cyy - cxy * cxy);
+  const disc = Math.sqrt(Math.max(0, (trace * trace) * 0.25 - det));
+  const lam1 = Math.max(0.01, trace * 0.5 + disc);
+  const lam2 = Math.max(0.01, trace * 0.5 - disc);
+  const chi95 = Math.sqrt(5.991);
+  const angleRad = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+
+  return {
+    policy,
+    scenario: scenarioKey,
+    n_trials: runs.length,
+    landing_rate: landedCount / runs.length,
+    landed_count: landedCount,
+    cep50_m: percentile(errorsSorted, 50),
+    cep90_m: percentile(errorsSorted, 90),
+    mean_error_m: errorsSorted.reduce((s, v) => s + v, 0) / runs.length,
+    error_ellipse_95: {
+      mean_xy_m: [meanX, meanY],
+      semi_major_m: chi95 * Math.sqrt(lam1),
+      semi_minor_m: chi95 * Math.sqrt(lam2),
+      angle_rad: angleRad
+    },
+    fuel_percentiles: {
+      p10: percentile(fuelSorted, 10),
+      p50: percentile(fuelSorted, 50),
+      p90: percentile(fuelSorted, 90)
+    },
+    touchdown_speed_mps: {
+      mean: vzSorted.reduce((s, v) => s + v, 0) / runs.length,
+      p90: percentile(vzSorted, 90),
+      max: vzSorted.at(-1) ?? 0
+    },
+    failure_taxonomy: failureCounts,
+    runs
   };
 }

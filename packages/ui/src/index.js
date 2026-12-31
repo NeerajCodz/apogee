@@ -49,6 +49,7 @@ export {
   PLANET_PRESETS,
   MATERIAL_SPECS,
   PROPELLANT_DENSITY,
+  PROPELLANT_SPECS,
   VEHICLE_DEFAULTS,
   SCENARIO_PRESETS,
   computeAtmosphere,
@@ -56,7 +57,11 @@ export {
   computeWindTunnelAnalysis,
   createLiveSimulation,
   planTrajectory,
-  runArenaComparison
+  runArenaComparison,
+  designCustomVehicle,
+  analyzeFlightRecording,
+  exportRecordingCsv,
+  runMonteCarloClient
 } from './live_physics.js';
 
 export {
@@ -66,5 +71,9 @@ export {
   formatNum,
   renderSparkline,
   renderPolarChart,
-  renderPadBullseye
+  renderPadBullseye,
+  renderDonutChart,
+  renderDeltaVWaterfall,
+  renderMonteCarloEllipse,
+  renderStripChart
 } from './hud.js';

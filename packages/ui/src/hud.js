@@ -4,6 +4,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export const APP_CATALOG = [
   { id: 'apogee', label: 'APOGEE Sim', serverPath: '/apogee/', staticPath: '../apogee/dist/index.html' },
+  { id: 'vehicle-lab', label: 'Vehicle Lab', serverPath: '/vehicle-lab/', staticPath: '../vehicle-lab/dist/index.html' },
+  { id: 'flight-forensics', label: 'Forensics', serverPath: '/flight-forensics/', staticPath: '../flight-forensics/dist/index.html' },
   { id: 'fleet-arena', label: 'Fleet Arena', serverPath: '/fleet-arena/', staticPath: '../fleet-arena/dist/index.html' },
   { id: 'mission-planner', label: 'Mission Planner', serverPath: '/mission-planner/', staticPath: '../mission-planner/dist/index.html' },
   { id: 'wind-tunnel', label: 'Wind Tunnel', serverPath: '/wind-tunnel/', staticPath: '../wind-tunnel/dist/index.html' },
@@ -130,6 +132,262 @@ export function renderPadBullseye(svgEl, points = [], radiusM = 15) {
     <line x1="${c}" y1="${c - rMax}" x2="${c}" y2="${c + rMax}" stroke="#203447" stroke-width="1"/>
     ${dots}
     <text x="${sz - 6}" y="${sz - 6}" text-anchor="end" fill="#8ea6b8" font-size="9.5" font-family="monospace">R=${radiusM}m</text>
+  `;
+}
+
+export function renderDonutChart(svgEl, segments = [], {
+  centerLabel = '',
+  centerSub = ''
+} = {}) {
+  if (!svgEl) return;
+  const w = 220;
+  const h = 156;
+  const cx = 74;
+  const cy = 78;
+  const r = 52;
+  const strokeW = 19;
+  const circ = 2 * Math.PI * r;
+  const valid = segments.filter(s => (Number(s.value) || 0) > 0);
+  const total = valid.reduce((acc, s) => acc + Number(s.value), 0) || 1;
+
+  let accFrac = 0;
+  const arcs = valid.map(s => {
+    const frac = Number(s.value) / total;
+    const dashLen = Math.max(0.5, frac * circ - 1.2);
+    const offset = -accFrac * circ;
+    accFrac += frac;
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color || '#3fd8f4'}" stroke-width="${strokeW}" stroke-dasharray="${dashLen.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"/>`;
+  }).join('');
+
+  const legend = valid.slice(0, 7).map((s, idx) => {
+    const y = 20 + idx * 19;
+    const pct = ((Number(s.value) / total) * 100).toFixed(0);
+    return `<g transform="translate(142,${y})">
+      <rect x="0" y="-7" width="8" height="8" rx="2" fill="${s.color || '#3fd8f4'}"/>
+      <text x="12" y="0" fill="#bfd0de" font-size="9.5" font-family="monospace">${s.label}</text>
+      <text x="74" y="0" text-anchor="end" fill="#eef5fa" font-size="9.5" font-family="monospace">${pct}%</text>
+    </g>`;
+  }).join('');
+
+  svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svgEl.innerHTML = `
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#132232" stroke-width="${strokeW}"/>
+    ${arcs}
+    <text x="${cx}" y="${cy - 2}" text-anchor="middle" fill="#eef5fa" font-size="13.5" font-weight="700" font-family="monospace">${centerLabel}</text>
+    <text x="${cx}" y="${cy + 13}" text-anchor="middle" fill="#8ea6b8" font-size="9" font-family="monospace">${centerSub}</text>
+    ${legend}
+  `;
+}
+
+export function renderDeltaVWaterfall(svgEl, dv = {}) {
+  if (!svgEl) return;
+  const total = Math.max(1, Number(dv.total_expended_mps ?? dv.total_mps ?? 0));
+  const grav = Math.max(0, Number(dv.gravity_loss_mps ?? 0));
+  const drag = Math.max(0, Number(dv.drag_loss_mps ?? 0));
+  const steer = Math.max(0, Number(dv.steering_loss_mps ?? 0));
+  const net = Math.max(0, Number(dv.net_velocity_change_mps ?? Math.max(0, total - grav - drag - steer)));
+
+  const w = 360;
+  const h = 158;
+  const padL = 38;
+  const padR = 14;
+  const padT = 18;
+  const padB = 28;
+  const pw = w - padL - padR;
+  const ph = h - padT - padB;
+  const maxVal = Math.max(total * 1.12, grav + drag + steer + net, 10);
+  const yOf = v => padT + ph - (Math.max(0, v) / maxVal) * ph;
+
+  const bars = [
+    { label: 'TOTAL Δv', start: 0, end: total, val: total, color: '#3fd8f4' },
+    { label: 'GRAVITY', start: Math.max(0, total - grav), end: total, val: -grav, color: '#ff7a3d' },
+    { label: 'AERO DRAG', start: Math.max(0, total - grav - drag), end: Math.max(0, total - grav), val: -drag, color: '#ffb838' },
+    { label: 'STEERING', start: Math.max(0, total - grav - drag - steer), end: Math.max(0, total - grav - drag), val: -steer, color: '#9b8aff' },
+    { label: 'NET Δv', start: 0, end: net, val: net, color: '#38e0a8' }
+  ];
+
+  const colW = pw / bars.length;
+  const barW = colW * 0.58;
+  const grid = [0.25, 0.5, 0.75, 1.0].map(f => {
+    const gy = (padT + ph * (1 - f)).toFixed(1);
+    const gv = Math.round(maxVal * f);
+    return `<line x1="${padL}" y1="${gy}" x2="${w - padR}" y2="${gy}" stroke="#1a2c3d" stroke-dasharray="3,3"/>
+      <text x="${padL - 5}" y="${Number(gy) + 3}" text-anchor="end" fill="#6f8799" font-size="8.5" font-family="monospace">${gv}</text>`;
+  }).join('');
+
+  const barSvg = bars.map((b, i) => {
+    const x = padL + i * colW + (colW - barW) * 0.5;
+    const yTop = yOf(Math.max(b.start, b.end));
+    const yBot = yOf(Math.min(b.start, b.end));
+    const bh = Math.max(2, yBot - yTop);
+    const txt = b.val < 0 ? `${b.val.toFixed(0)}` : `${b.val.toFixed(0)}`;
+    const conn = i > 0 && i < bars.length - 1
+      ? `<line x1="${(x - (colW - barW)).toFixed(1)}" y1="${yTop.toFixed(1)}" x2="${x.toFixed(1)}" y2="${yTop.toFixed(1)}" stroke="#314b61" stroke-dasharray="2,2"/>`
+      : '';
+    return `${conn}
+      <rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${b.color}" fill-opacity="0.88"/>
+      <text x="${(x + barW * 0.5).toFixed(1)}" y="${(yTop - 4).toFixed(1)}" text-anchor="middle" fill="#eef5fa" font-size="9.5" font-weight="600" font-family="monospace">${txt}</text>
+      <text x="${(x + barW * 0.5).toFixed(1)}" y="${h - 10}" text-anchor="middle" fill="#8ea6b8" font-size="8.5" font-family="monospace">${b.label}</text>`;
+  }).join('');
+
+  svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svgEl.innerHTML = `
+    ${grid}
+    <line x1="${padL}" y1="${padT + ph}" x2="${w - padR}" y2="${padT + ph}" stroke="#2b4358"/>
+    ${barSvg}
+    <text x="${padL}" y="11" fill="#8ea6b8" font-size="8.5" font-family="monospace">m/s</text>
+  `;
+}
+
+export function renderMonteCarloEllipse(svgEl, mcResult = {}, {
+  radiusM = null,
+  selectedIndex = -1
+} = {}) {
+  if (!svgEl) return;
+  const runs = Array.isArray(mcResult.runs) ? mcResult.runs : [];
+  const cep50 = Number(mcResult.cep50_m ?? 0);
+  const cep90 = Number(mcResult.cep90_m ?? 0);
+  const ell = mcResult.error_ellipse_95 ?? {};
+  const meanX = Number(ell.mean_xy_m?.[0] ?? 0);
+  const meanY = Number(ell.mean_xy_m?.[1] ?? 0);
+  const semiA = Number(ell.semi_major_m ?? 0);
+  const semiB = Number(ell.semi_minor_m ?? 0);
+  const angleRad = Number(ell.angle_rad ?? 0);
+
+  const maxPt = runs.reduce((m, r) => Math.max(m, Math.hypot(r.x_m || 0, r.y_m || 0)), 4);
+  const padR = radiusM ?? Math.max(12, Math.ceil(Math.max(maxPt, cep90, semiA + Math.hypot(meanX, meanY)) * 1.18));
+
+  const sz = 280;
+  const c = sz / 2;
+  const rMax = 118;
+  const scale = rMax / Math.max(1, padR);
+
+  const gridRings = [1.0, 0.66, 0.33].map((f, idx) =>
+    `<circle cx="${c}" cy="${c}" r="${(rMax * f).toFixed(1)}" fill="none" stroke="${idx === 2 ? '#2f516c' : '#1b3042'}" stroke-width="1"/>`
+  ).join('');
+
+  // Landing pad physical 10m marker
+  const padZoneR = Math.min(rMax, 10 * scale);
+  const padRing = `<circle cx="${c}" cy="${c}" r="${padZoneR.toFixed(1)}" fill="rgba(56,224,168,0.05)" stroke="#2f6c5a" stroke-width="1.2"/>`;
+
+  const cep50Svg = cep50 > 0
+    ? `<circle cx="${c}" cy="${c}" r="${Math.min(rMax, cep50 * scale).toFixed(1)}" fill="none" stroke="#3fd8f4" stroke-width="1.4" stroke-dasharray="4,3"/>`
+    : '';
+  const cep90Svg = cep90 > 0
+    ? `<circle cx="${c}" cy="${c}" r="${Math.min(rMax, cep90 * scale).toFixed(1)}" fill="none" stroke="#ffb838" stroke-width="1.4" stroke-dasharray="6,3"/>`
+    : '';
+
+  const mx = c + meanX * scale;
+  const my = c - meanY * scale;
+  const angleDeg = (-angleRad * 180) / Math.PI;
+  const ellSvg = semiA > 0.05 && semiB > 0.05
+    ? `<ellipse cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" rx="${Math.min(rMax, semiA * scale).toFixed(1)}" ry="${Math.min(rMax, semiB * scale).toFixed(1)}" transform="rotate(${angleDeg.toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)})" fill="rgba(155,138,255,0.14)" stroke="#9b8aff" stroke-width="1.7"/>
+       <path d="M${(mx - 4).toFixed(1)},${my.toFixed(1)} L${(mx + 4).toFixed(1)},${my.toFixed(1)} M${mx.toFixed(1)},${(my - 4).toFixed(1)} L${mx.toFixed(1)},${(my + 4).toFixed(1)}" stroke="#eef5fa" stroke-width="1.4"/>`
+    : '';
+
+  const dots = runs.map((pt, idx) => {
+    const px = c + Math.max(-rMax, Math.min(rMax, (pt.x_m || 0) * scale));
+    const py = c - Math.max(-rMax, Math.min(rMax, (pt.y_m || 0) * scale));
+    const col = pt.outcome === 'landed' ? '#38e0a8' : pt.outcome === 'crashed' ? '#ff5647' : '#ffb838';
+    const isSel = idx === selectedIndex;
+    return `<circle class="mc-dot" data-run-idx="${idx}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${isSel ? 6.2 : 4.2}" fill="${col}" fill-opacity="0.92" stroke="${isSel ? '#ffffff' : '#060b12'}" stroke-width="${isSel ? 2 : 1}" style="cursor:pointer"/>`;
+  }).join('');
+
+  svgEl.setAttribute('viewBox', `0 0 ${sz} ${sz}`);
+  svgEl.innerHTML = `
+    <circle cx="${c}" cy="${c}" r="${rMax}" fill="#071019" stroke="#22384c"/>
+    ${gridRings}
+    ${padRing}
+    <line x1="${c - rMax}" y1="${c}" x2="${c + rMax}" y2="${c}" stroke="#192c3d"/>
+    <line x1="${c}" y1="${c - rMax}" x2="${c}" y2="${c + rMax}" stroke="#192c3d"/>
+    ${cep90Svg}
+    ${cep50Svg}
+    ${ellSvg}
+    ${dots}
+    <text x="10" y="16" fill="#3fd8f4" font-size="9.5" font-family="monospace">CEP50 ${cep50.toFixed(2)}m</text>
+    <text x="10" y="29" fill="#ffb838" font-size="9.5" font-family="monospace">CEP90 ${cep90.toFixed(2)}m</text>
+    <text x="${sz - 8}" y="16" text-anchor="end" fill="#9b8aff" font-size="9.5" font-family="monospace">95% Ell</text>
+    <text x="${sz - 8}" y="${sz - 8}" text-anchor="end" fill="#8ea6b8" font-size="9.5" font-family="monospace">R=${padR.toFixed(0)}m</text>
+  `;
+}
+
+export function renderStripChart(svgEl, seriesList = [], {
+  times = [],
+  currentTimeS = null,
+  anomalies = [],
+  unit = ''
+} = {}) {
+  if (!svgEl || !Array.isArray(seriesList) || seriesList.length === 0) return;
+  const w = 380;
+  const h = 92;
+  const padL = 36;
+  const padR = 10;
+  const padT = 16;
+  const padB = 18;
+  const pw = w - padL - padR;
+  const ph = h - padT - padB;
+
+  const allVals = seriesList.flatMap(s => s.values || []).filter(Number.isFinite);
+  if (allVals.length < 2) {
+    svgEl.innerHTML = '';
+    return;
+  }
+  let lo = Math.min(...allVals);
+  let hi = Math.max(...allVals);
+  if (Math.abs(hi - lo) < 1e-4) {
+    lo -= 1;
+    hi += 1;
+  }
+  const t0 = times.length ? times[0] : 0;
+  const t1 = times.length > 1 ? times[times.length - 1] : Math.max(1, (seriesList[0].values?.length || 2) - 1);
+  const tSpan = Math.max(1e-4, t1 - t0);
+
+  const xAt = (idx, len) => {
+    if (times.length === len) return padL + ((times[idx] - t0) / tSpan) * pw;
+    return padL + (idx / Math.max(1, len - 1)) * pw;
+  };
+  const yAt = v => padT + ph - ((v - lo) / (hi - lo)) * ph;
+
+  const grid = [0, 0.5, 1].map(f => {
+    const gy = padT + ph * (1 - f);
+    const val = lo + (hi - lo) * f;
+    return `<line x1="${padL}" y1="${gy.toFixed(1)}" x2="${w - padR}" y2="${gy.toFixed(1)}" stroke="#162838" stroke-dasharray="2,3"/>
+      <text x="${padL - 4}" y="${(gy + 3).toFixed(1)}" text-anchor="end" fill="#6f8799" font-size="8" font-family="monospace">${val.toFixed(Math.abs(hi - lo) > 20 ? 0 : 1)}</text>`;
+  }).join('');
+
+  const anomSvg = (anomalies || []).map(a => {
+    const t = Number(a.time_s);
+    if (!Number.isFinite(t)) return '';
+    const ax = padL + Math.max(0, Math.min(1, (t - t0) / tSpan)) * pw;
+    return `<line x1="${ax.toFixed(1)}" y1="${padT}" x2="${ax.toFixed(1)}" y2="${padT + ph}" stroke="#ff5647" stroke-width="1" stroke-dasharray="2,2" opacity="0.75"/>`;
+  }).join('');
+
+  const paths = seriesList.map(s => {
+    const vals = s.values || [];
+    const pts = vals.map((v, i) => `${xAt(i, vals.length).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ');
+    return `<polyline points="${pts}" fill="none" stroke="${s.color || '#3fd8f4'}" stroke-width="1.65" stroke-linejoin="round"/>`;
+  }).join('');
+
+  const legend = seriesList.map((s, idx) =>
+    `<text x="${padL + idx * 102}" y="11" fill="${s.color || '#3fd8f4'}" font-size="8.8" font-family="monospace">${s.label || ''}</text>`
+  ).join('');
+
+  let cursorSvg = '';
+  if (Number.isFinite(currentTimeS)) {
+    const cx = padL + Math.max(0, Math.min(1, (currentTimeS - t0) / tSpan)) * pw;
+    cursorSvg = `<line x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${padT + ph}" stroke="#eef5fa" stroke-width="1.2" opacity="0.85"/>`;
+  }
+
+  svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svgEl.innerHTML = `
+    ${grid}
+    ${anomSvg}
+    ${paths}
+    ${cursorSvg}
+    ${legend}
+    <text x="${w - padR}" y="11" text-anchor="end" fill="#6f8799" font-size="8.5" font-family="monospace">${unit}</text>
+    <text x="${padL}" y="${h - 4}" fill="#6f8799" font-size="8" font-family="monospace">${t0.toFixed(1)}s</text>
+    <text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="#6f8799" font-size="8" font-family="monospace">${t1.toFixed(1)}s</text>
   `;
 }
 

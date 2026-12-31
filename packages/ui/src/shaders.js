@@ -46,6 +46,7 @@ uniform float uTime;
 uniform float uThrottle;
 uniform float uPressureRatio;
 uniform float uLayer;
+uniform float uPropellantMode;
 uniform vec3 uTint;
 varying vec2 vUv;
 varying vec3 vViewNormal;
@@ -79,7 +80,7 @@ float fbm(vec2 p) {
   return v;
 }
 
-// Blackbody thermal emission ramp: t in [0, 1] -> deep crimson -> amber -> gold -> blue-white core
+// Kerolox (LOX/RP-1) blackbody thermal emission ramp: crimson -> amber -> gold -> hot white core
 vec3 blackbodyRamp(float t) {
   vec3 c0 = vec3(0.72, 0.12, 0.02);
   vec3 c1 = vec3(1.00, 0.42, 0.07);
@@ -87,6 +88,18 @@ vec3 blackbodyRamp(float t) {
   vec3 c3 = vec3(0.98, 0.97, 1.00);
   vec3 col = mix(c0, c1, smoothstep(0.0, 0.35, t));
   col = mix(col, c2, smoothstep(0.30, 0.72, t));
+  col = mix(col, c3, smoothstep(0.68, 1.0, t));
+  return col;
+}
+
+// Methalox (LOX/CH4 Raptor-style) clean stoichiometric blue-violet-white emission ramp
+vec3 methaloxRamp(float t) {
+  vec3 c0 = vec3(0.24, 0.08, 0.55);
+  vec3 c1 = vec3(0.28, 0.38, 0.98);
+  vec3 c2 = vec3(0.55, 0.78, 1.00);
+  vec3 c3 = vec3(0.94, 0.96, 1.00);
+  vec3 col = mix(c0, c1, smoothstep(0.0, 0.32, t));
+  col = mix(col, c2, smoothstep(0.28, 0.70, t));
   col = mix(col, c3, smoothstep(0.68, 1.0, t));
   return col;
 }
@@ -99,6 +112,7 @@ void main() {
   float axial = clamp(vUv.y, 0.0, 1.0);
   float dist = 1.0 - axial;
   float atm = clamp(uPressureRatio, 0.0, 1.0);
+  float methalox = clamp(uPropellantMode, 0.0, 1.0);
 
   // Fresnel volumetric edge softness so cone never looks hard-edged
   float ndv = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
@@ -110,27 +124,33 @@ void main() {
   float turb = fbm(flowUv);
   float fine = valueNoise(vec2(angle * 2.5, dist * 16.0 - uTime * 34.0));
 
-  // Standing supersonic Mach shock diamonds (crisp at sea level, diffuse in vacuum)
-  float diamondFreq = mix(10.0, 26.0, atm) * (0.85 + 0.30 * throttle);
+  // Standing supersonic Mach shock diamonds (crisp at sea level, ultra-sharp in Methalox, diffuse in vacuum)
+  float diamondFreq = mix(10.0, 26.0, atm) * (0.85 + 0.30 * throttle) * mix(1.0, 1.18, methalox);
   float shockPhase = dist * diamondFreq - sin(uTime * 38.0) * 0.12;
-  float shockWave = pow(max(0.0, cos(shockPhase)), 8.0);
-  float shockEnvelope = exp(-dist * mix(2.2, 3.6, atm)) * smoothstep(0.0, 0.06, dist);
-  float shockDiamonds = shockWave * shockEnvelope * smoothstep(0.06, 0.78, atm) * (0.55 + 0.75 * uLayer);
+  float shockPower = mix(8.0, 13.0, methalox);
+  float shockWave = pow(max(0.0, cos(shockPhase)), shockPower);
+  float shockEnvelope = exp(-dist * mix(2.2, 3.3, atm)) * smoothstep(0.0, 0.055, dist);
+  float shockDiamonds = shockWave * shockEnvelope * smoothstep(0.06, 0.78, atm) * (0.55 + 0.85 * uLayer) * mix(1.0, 1.38, methalox);
 
   // Vacuum glow envelope (subtle violet-cyan ionized outer bell in near-vacuum)
   float vacMode = 1.0 - atm;
-  vec3 vacGlow = vec3(0.62, 0.68, 1.0) * vacMode * smoothstep(0.0, 0.85, axial) * (1.0 - uLayer * 0.5) * 0.55;
+  vec3 vacGlow = mix(vec3(0.62, 0.68, 1.0), vec3(0.45, 0.62, 1.0), methalox)
+    * vacMode * smoothstep(0.0, 0.85, axial) * (1.0 - uLayer * 0.5) * 0.55;
 
   // Temperature field combining axial decay, turbulent filaments, and shock reheating
   float temp = clamp(
-    axial * 0.92 + (turb - 0.45) * 0.34 + (fine - 0.5) * 0.12 + shockDiamonds * 0.55,
+    axial * 0.92 + (turb - 0.45) * mix(0.34, 0.22, methalox) + (fine - 0.5) * 0.12 + shockDiamonds * 0.58,
     0.0,
     1.0
   );
-  vec3 col = blackbodyRamp(temp);
+  vec3 keroCol = blackbodyRamp(temp);
+  vec3 methCol = methaloxRamp(temp);
+  vec3 col = mix(keroCol, methCol, methalox);
 
-  // Intense cyan-white shock node cores
-  col += vec3(0.85, 0.94, 1.0) * shockDiamonds * 1.35;
+  // Intense shock node cores (warm white-cyan for Kerolox, electric violet-blue-white for Methalox)
+  vec3 shockTint = mix(vec3(0.85, 0.94, 1.0), vec3(0.72, 0.82, 1.0), methalox);
+  col += shockTint * shockDiamonds * mix(1.35, 1.85, methalox);
+  col += vec3(0.42, 0.22, 1.0) * methalox * (1.0 - uLayer) * smoothstep(0.05, 0.75, axial) * 0.35;
   col += vacGlow;
   col *= uTint;
 
@@ -139,9 +159,9 @@ void main() {
   float tailFade = smoothstep(0.0, 0.32 + turb * 0.22, axial);
   float flicker = 0.92 + 0.08 * sin(uTime * 79.0 + dist * 19.0) * cos(uTime * 53.0);
 
-  float layerWeight = mix(0.62, 1.15, uLayer);
+  float layerWeight = mix(0.62, 1.15, uLayer) * mix(1.0, 0.88, methalox * (1.0 - uLayer));
   float alpha = fresnelSoft * lipFade * tailFade * throttle * layerWeight * flicker;
-  alpha *= mix(0.46, 0.92, atm) + shockDiamonds * 0.35;
+  alpha *= mix(0.46, 0.92, atm) + shockDiamonds * mix(0.35, 0.52, methalox);
   alpha = clamp(alpha, 0.0, 0.96);
 
   if (alpha < 0.005) discard;
@@ -151,7 +171,8 @@ void main() {
 
 export function createVolumetricPlumeMaterial({
   layer = 0.0,
-  tint = 0xffffff
+  tint = 0xffffff,
+  propellantType = 'kerolox'
 } = {}) {
   return new ShaderMaterial({
     vertexShader: VOLUMETRIC_PLUME_VERT,
@@ -165,6 +186,7 @@ export function createVolumetricPlumeMaterial({
       uThrottle: { value: 0 },
       uPressureRatio: { value: 1.0 },
       uLayer: { value: layer },
+      uPropellantMode: { value: propellantType === 'methalox' ? 1.0 : 0.0 },
       uTint: { value: new Color(tint) }
     }
   });

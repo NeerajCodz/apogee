@@ -4,21 +4,27 @@ import test from 'node:test';
 import { Vector3 } from 'three';
 import {
   APP_CATALOG,
+  PROPELLANT_SPECS,
   SCENARIO_PRESETS,
   TIME_OF_DAY_PRESETS,
+  analyzeFlightRecording,
   computeMassProperties,
   computeWindTunnelAnalysis,
   createFloodlightConeMaterial,
   createGerstnerOceanMaterial,
   createLandingComplex,
   createLiveSimulation,
+  createParticleSystem,
   createPhysicsVectors,
   createRealisticRocket,
   createReentryPlasmaMaterial,
   createRocketAudio,
   createVolumetricPlumeMaterial,
+  designCustomVehicle,
+  exportRecordingCsv,
   planTrajectory,
   runArenaComparison,
+  runMonteCarloClient,
   sampleGerstnerWaveHeight
 } from '@apogee/ui';
 import { Scene } from 'three';
@@ -336,7 +342,7 @@ test('multi-engine cluster (1/3/9), engine-out health, reentry plasma, slosh cut
   assert.equal(rocket.root.getObjectByName('rocket_body').material.opacity, 0.24); // cutaway remains active
 });
 
-test('vectors support G-FOLD predicted trajectory, glide-slope corridor, and HUD lists all 6 apps', () => {
+test('vectors support G-FOLD predicted trajectory, glide-slope corridor, EKF 3-sigma ellipsoid, and HUD lists all 8 apps', () => {
   const scene = new Scene();
   const vectors = createPhysicsVectors(scene);
 
@@ -346,8 +352,82 @@ test('vectors support G-FOLD predicted trajectory, glide-slope corridor, and HUD
   vectors.setGlideSlopeCone(true, 42, 100);
   assert.equal(vectors.glideSlopeGroup.visible, true);
 
+  vectors.setEkfEstimate(new Vector3(1, 25, -2), 1.4, true, new Vector3(0, 25, 0));
+  assert.equal(vectors.ekfGroup.visible, true);
+
   const ids = APP_CATALOG.map(a => a.id);
-  assert.deepEqual(ids, ['apogee', 'fleet-arena', 'mission-planner', 'wind-tunnel', 'rl-lab', 'viewer']);
+  assert.deepEqual(ids, [
+    'apogee',
+    'vehicle-lab',
+    'flight-forensics',
+    'fleet-arena',
+    'mission-planner',
+    'wind-tunnel',
+    'rl-lab',
+    'viewer'
+  ]);
+});
+
+test('Phase 3 UI: Methalox plume shader, parametric rocket morphing, Vehicle Architect, Forensics, and Monte Carlo CEP', () => {
+  const scene = new Scene();
+  const methPlume = createVolumetricPlumeMaterial({ layer: 1.0, propellantType: 'methalox' });
+  assert.equal(methPlume.uniforms.uPropellantMode.value, 1.0);
+  const keroPlume = createVolumetricPlumeMaterial({ layer: 0.0, propellantType: 'kerolox' });
+  assert.equal(keroPlume.uniforms.uPropellantMode.value, 0.0);
+
+  const rocket = createRealisticRocket();
+  rocket.setVehicleGeometry({
+    hullLengthM: 18.0,
+    hullRadiusM: 1.1,
+    legSpanM: 4.2,
+    engineCluster: 9,
+    materialPreset: 'steel_304l',
+    propellantType: 'methalox',
+    gridFinAreaM2: 1.5,
+    expansionRatio: 28
+  });
+  assert.equal(rocket.spec.hull_length_m, 18.0);
+  assert.equal(rocket.spec.hull_radius_m, 1.1);
+  assert.equal(rocket.getEngineCount(), 9);
+
+  const particles = createParticleSystem(scene);
+  particles.setPropellantType('methalox');
+  assert.ok(PROPELLANT_SPECS.methalox.isp_vac_s > PROPELLANT_SPECS.kerolox.isp_vac_s);
+
+  const vehicle = designCustomVehicle({
+    hull_length_m: 16,
+    hull_radius_m: 0.9,
+    wall_thickness_mm: 5.0,
+    material_preset: 'steel_304l',
+    propellant_type: 'methalox',
+    engine_cluster: 3,
+    expansion_ratio: 24,
+    leg_span_m: 3.4,
+    grid_fin_area_m2: 1.2,
+    propellant_fraction: 0.85,
+    planet: 'earth'
+  });
+  assert.ok(vehicle.delta_v_mps > 300);
+  assert.ok(vehicle.wet_mass_kg > vehicle.dry_mass_kg);
+  assert.ok(vehicle.twr_wet > 1.0);
+  assert.ok(vehicle.max_bending_safety_factor > 1.0);
+
+  const ekfSim = createLiveSimulation({ ...SCENARIO_PRESETS.nominal, use_ekf: true, propellant_type: 'methalox', policy: 'gfold' });
+  ekfSim.injectFault('gps_blackout');
+  for (let i = 0; i < 40; i++) ekfSim.step(0.05, 'gfold');
+  const rec = ekfSim.exportRecordingV2();
+  const report = analyzeFlightRecording(rec);
+  assert.ok(['A+', 'A', 'B', 'C', 'F'].includes(report.grade));
+  assert.equal(report.ekf.has_ekf, true);
+  assert.ok(report.ekf.gps_blackout_s > 0.5);
+  assert.ok(report.delta_v.total_expended_mps > 0);
+  const csv = exportRecordingCsv(rec);
+  assert.ok(csv.startsWith('time_s,'));
+
+  const mc = runMonteCarloClient({ policy: 'gfold', scenario: 'windy_earth', n_trials: 6, seed: 77 });
+  assert.equal(mc.runs.length, 6);
+  assert.ok(mc.cep50_m >= 0 && mc.cep90_m >= mc.cep50_m);
+  assert.ok(mc.error_ellipse_95.semi_major_m >= mc.error_ellipse_95.semi_minor_m);
 });
 
 test('offline 6-DOF physics lands on offshore droneship, survives engine-out, plans G-FOLD trajectory, and runs arena comparison', () => {

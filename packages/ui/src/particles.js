@@ -205,18 +205,21 @@ export function createParticleEngine(scene) {
     vertexShader: PLUME_CORE_VERT,
     fragmentShader: `
       uniform float uAlpha;
+      uniform float uPropellantMode;
       varying vec2 vUv;
       void main() {
         float c = 1.0 - abs(vUv.y - 0.5) * 2.0;
-        vec3 col = mix(vec3(1.0, 0.72, 0.35), vec3(0.92, 0.96, 1.0), c);
-        gl_FragColor = vec4(col * 1.6, pow(c, 1.5) * uAlpha);
+        vec3 kero = mix(vec3(1.0, 0.72, 0.35), vec3(0.92, 0.96, 1.0), c);
+        vec3 meth = mix(vec3(0.45, 0.52, 1.0), vec3(0.88, 0.95, 1.0), c);
+        vec3 col = mix(kero, meth, clamp(uPropellantMode, 0.0, 1.0));
+        gl_FragColor = vec4(col * mix(1.6, 1.95, uPropellantMode), pow(c, mix(1.5, 1.25, uPropellantMode)) * uAlpha);
       }
     `,
     transparent: true,
     depthWrite: false,
     blending: AdditiveBlending,
     side: DoubleSide,
-    uniforms: { uAlpha: { value: 0 } }
+    uniforms: { uAlpha: { value: 0 }, uPropellantMode: { value: 0.0 } }
   });
 
   const machDiamonds = [];
@@ -297,6 +300,7 @@ export function createParticleEngine(scene) {
   let exploded = false;
   let currentPlanet = 'earth';
   let currentPadMode = 'fixed';
+  let currentPropellant = 'kerolox';
   let scaleMode = 'v2';
   let streamlineCfg = {
     enabled: false,
@@ -319,6 +323,16 @@ export function createParticleEngine(scene) {
 
   function setPadMode(padMode) {
     currentPadMode = padMode === 'droneship' ? 'droneship' : 'fixed';
+  }
+
+  function setPropellantType(propellantType) {
+    const mode = propellantType === 'methalox' ? 'methalox' : 'kerolox';
+    currentPropellant = mode;
+    const mVal = mode === 'methalox' ? 1.0 : 0.0;
+    plumeInnerMat.uniforms.uPropellantMode.value = mVal;
+    plumeOuterMat.uniforms.uPropellantMode.value = mVal;
+    plumeOuterMat.uniforms.uTint.value.setHex(mode === 'methalox' ? 0xb5ccff : 0xffd6b0);
+    diamondMat.uniforms.uPropellantMode.value = mVal;
   }
 
   function setScaleMode(mode) {
@@ -486,12 +500,16 @@ export function createParticleEngine(scene) {
     rcsTorque = null,
     padY = 0,
     padMode = null,
+    propellantType = null,
     gravityMag = 9.81,
     outcome = null
   } = {}) {
     if (!enabled) return;
     const h = Math.max(0.001, Math.min(dt, 0.05));
     if (padMode === 'fixed' || padMode === 'droneship') currentPadMode = padMode;
+    if (propellantType === 'kerolox' || propellantType === 'methalox') {
+      if (propellantType !== currentPropellant) setPropellantType(propellantType);
+    }
 
     if (streamlineCfg.enabled) {
       plumeGroup.visible = false;
@@ -605,16 +623,20 @@ export function createParticleEngine(scene) {
         const radialA = Math.random() * Math.PI * 2;
         const radialSpd = Math.random() * spreadFactor;
         const jetSpdJitter = jetSpeed * (0.8 + Math.random() * 0.4);
+        const isMethalox = currentPropellant === 'methalox';
         firePool.spawn(
           sx, sy, sz,
           rvx + exhaustDir.x * jetSpdJitter + (_perp1.x * Math.cos(radialA) + _perp2.x * Math.sin(radialA)) * radialSpd,
           rvy + exhaustDir.y * jetSpdJitter + (_perp1.y * Math.cos(radialA) + _perp2.y * Math.sin(radialA)) * radialSpd,
           rvz + exhaustDir.z * jetSpdJitter + (_perp1.z * Math.cos(radialA) + _perp2.z * Math.sin(radialA)) * radialSpd,
-          0.16 + Math.random() * 0.24,
-          nozzleExitRadius * 2.1,
-          nozzleExitRadius * (5.2 + (1 - atm) * 4.5),
-          0.72 + throttle * 0.24,
-          1.0, 0.94, 0.85, 0
+          isMethalox ? (0.12 + Math.random() * 0.18) : (0.16 + Math.random() * 0.24),
+          nozzleExitRadius * (isMethalox ? 1.55 : 2.1),
+          nozzleExitRadius * (isMethalox ? 3.8 : 5.2 + (1 - atm) * 4.5),
+          (isMethalox ? 0.56 : 0.72) + throttle * 0.24,
+          isMethalox ? 0.80 : 1.0,
+          isMethalox ? 0.90 : 0.94,
+          isMethalox ? 1.0 : 0.85,
+          isMethalox ? 4 : 0
         );
       }
 
@@ -756,7 +778,20 @@ export function createParticleEngine(scene) {
         p.sizes[i] = p.size0[i] + (p.size1[i] - p.size0[i]) * u;
         p.alphas[i] = p.alpha0[i] * Math.pow(1 - u, 1.35);
 
-        if (u < 0.22) {
+        if (p.kind[i] === 4) {
+          // Methalox (LOX/CH4) clean blue-violet ion plume fade
+          if (u < 0.30) {
+            const k = u / 0.30;
+            p.colors[i3] = 0.82 - k * 0.30;
+            p.colors[i3 + 1] = 0.92 - k * 0.24;
+            p.colors[i3 + 2] = 1.0;
+          } else {
+            const k = (u - 0.30) / 0.70;
+            p.colors[i3] = 0.52 - k * 0.24;
+            p.colors[i3 + 1] = 0.68 - k * 0.46;
+            p.colors[i3 + 2] = 1.0 - k * 0.20;
+          }
+        } else if (u < 0.22) {
           const k = u / 0.22;
           p.colors[i3] = 1.0;
           p.colors[i3 + 1] = 0.96 - k * 0.16;
@@ -889,6 +924,7 @@ export function createParticleEngine(scene) {
     setEnabled,
     setPlanet,
     setPadMode,
+    setPropellantType,
     setScaleMode,
     setStreamlineMode,
     setViewportHeight,

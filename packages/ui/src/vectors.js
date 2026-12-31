@@ -246,6 +246,77 @@ export function createPhysicsOverlay(scene) {
   }
   rebuildGlideSlope(glideRadius, glideHeight);
 
+  // EKF 3-sigma Uncertainty Covariance Ellipsoid + Estimated Position Crosshair
+  const ekfGroup = new Group();
+  ekfGroup.name = 'ekf_uncertainty_ellipsoid';
+  ekfGroup.visible = false;
+  root.add(ekfGroup);
+
+  const ekfShellMat = new MeshBasicMaterial({
+    color: 0x3fd8f4,
+    transparent: true,
+    opacity: 0.14,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    side: DoubleSide
+  });
+  const ekfWireMat = new MeshBasicMaterial({
+    color: 0x5ce8ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false
+  });
+  const ekfSphereGeo = new SphereGeometry(1, 20, 14);
+  const ekfShell = new Mesh(ekfSphereGeo, ekfShellMat);
+  ekfShell.renderOrder = 16;
+  const ekfWire = new Mesh(ekfSphereGeo, ekfWireMat);
+  ekfWire.renderOrder = 17;
+
+  const ekfEllipsoid = new Group();
+  ekfEllipsoid.name = 'ekf_3sigma_shell';
+  ekfEllipsoid.add(ekfShell, ekfWire);
+  ekfGroup.add(ekfEllipsoid);
+
+  // Estimated state center crosshair (3 orthogonal cyan bars)
+  const ekfCrossMat = new LineBasicMaterial({
+    color: 0x7ef3ff,
+    depthTest: false,
+    transparent: true,
+    opacity: 0.95
+  });
+  const ekfCrossGroup = new Group();
+  ekfCrossGroup.renderOrder = 23;
+  const crossPts = [
+    [new Vector3(-0.65, 0, 0), new Vector3(0.65, 0, 0)],
+    [new Vector3(0, -0.65, 0), new Vector3(0, 0.65, 0)],
+    [new Vector3(0, 0, -0.65), new Vector3(0, 0, 0.65)]
+  ];
+  for (const pair of crossPts) {
+    const ln = new Line(new BufferGeometry().setFromPoints(pair), ekfCrossMat);
+    ln.renderOrder = 23;
+    ekfCrossGroup.add(ln);
+  }
+  const ekfCenterDot = new Mesh(
+    new SphereGeometry(0.14, 12, 10),
+    new MeshBasicMaterial({ color: 0x7ef3ff, depthTest: false, transparent: true, opacity: 0.95 })
+  );
+  ekfCenterDot.renderOrder = 24;
+  ekfCrossGroup.add(ekfCenterDot);
+  ekfGroup.add(ekfCrossGroup);
+
+  // Error tether connecting true vehicle position to EKF estimate
+  const ekfTetherPos = new Float32Array(6);
+  const ekfTetherGeo = new BufferGeometry();
+  ekfTetherGeo.setAttribute('position', new BufferAttribute(ekfTetherPos, 3));
+  const ekfTether = new Line(
+    ekfTetherGeo,
+    new LineBasicMaterial({ color: 0xffb838, depthTest: false, transparent: true, opacity: 0.85 })
+  );
+  ekfTether.visible = false;
+  ekfTether.renderOrder = 22;
+  root.add(ekfTether);
+
   let trailCount = 0;
   let showComCop = false;
   let showForces = false;
@@ -253,6 +324,7 @@ export function createPhysicsOverlay(scene) {
   let showPredicted = true;
   let hasPredictedPoints = false;
   let showGlideSlope = false;
+  let showEkf = false;
   let markerScale = 1.0;
 
   comCopGroup.visible = showComCop;
@@ -283,7 +355,7 @@ export function createPhysicsOverlay(scene) {
     windArrow.group.scale.setScalar(arrowScale);
   }
 
-  function setOptions({ comCop, forces, trajectory, predictedTrajectory, glideSlope } = {}) {
+  function setOptions({ comCop, forces, trajectory, predictedTrajectory, glideSlope, ekf } = {}) {
     if (typeof comCop === 'boolean') {
       showComCop = comCop;
       comCopGroup.visible = showComCop;
@@ -303,6 +375,64 @@ export function createPhysicsOverlay(scene) {
     if (typeof glideSlope === 'boolean') {
       showGlideSlope = glideSlope;
       glideSlopeGroup.visible = showGlideSlope;
+    }
+    if (typeof ekf === 'boolean') {
+      showEkf = ekf;
+      ekfGroup.visible = showEkf;
+      if (!showEkf) ekfTether.visible = false;
+    }
+  }
+
+  function setEkfEstimate(estPosWorld, sigmaM = 1.0, visible = true, truePosWorld = null) {
+    showEkf = Boolean(visible) && Boolean(estPosWorld);
+    ekfGroup.visible = showEkf;
+    if (!showEkf) {
+      ekfTether.visible = false;
+      return;
+    }
+
+    if (estPosWorld instanceof Vector3) {
+      ekfGroup.position.copy(estPosWorld);
+    } else if (Array.isArray(estPosWorld) && estPosWorld.length >= 3) {
+      ekfGroup.position.set(estPosWorld[0], estPosWorld[1], estPosWorld[2]);
+    } else if (typeof estPosWorld === 'object') {
+      ekfGroup.position.set(estPosWorld.x || 0, estPosWorld.y || 0, estPosWorld.z || 0);
+    }
+
+    let rx, ry, rz;
+    if (Array.isArray(sigmaM) && sigmaM.length >= 3) {
+      rx = Math.max(0.25, Math.min(28, Number(sigmaM[0]) * 3));
+      ry = Math.max(0.25, Math.min(28, Number(sigmaM[1]) * 3));
+      rz = Math.max(0.25, Math.min(28, Number(sigmaM[2]) * 3));
+    } else {
+      const s = Math.max(0.25, Math.min(28, (Number(sigmaM) || 0.5) * 3));
+      rx = s;
+      ry = s * 0.88;
+      rz = s;
+    }
+    ekfEllipsoid.scale.set(rx, ry, rz);
+    ekfCrossGroup.scale.setScalar(Math.max(0.6, markerScale));
+
+    // Shift ellipsoid tint toward amber/crimson when 3-sigma uncertainty swells (e.g. GPS blackout)
+    const maxSig = Math.max(rx, ry, rz) / 3;
+    const hex = maxSig > 3.0 ? 0xff7a3d : maxSig > 1.4 ? 0xffb838 : 0x3fd8f4;
+    ekfShellMat.color.setHex(hex);
+    ekfWireMat.color.setHex(hex);
+
+    if (truePosWorld) {
+      const tx = truePosWorld instanceof Vector3 ? truePosWorld.x : (Array.isArray(truePosWorld) ? truePosWorld[0] : truePosWorld.x || 0);
+      const ty = truePosWorld instanceof Vector3 ? truePosWorld.y : (Array.isArray(truePosWorld) ? truePosWorld[1] : truePosWorld.y || 0);
+      const tz = truePosWorld instanceof Vector3 ? truePosWorld.z : (Array.isArray(truePosWorld) ? truePosWorld[2] : truePosWorld.z || 0);
+      ekfTetherPos[0] = tx;
+      ekfTetherPos[1] = ty;
+      ekfTetherPos[2] = tz;
+      ekfTetherPos[3] = ekfGroup.position.x;
+      ekfTetherPos[4] = ekfGroup.position.y;
+      ekfTetherPos[5] = ekfGroup.position.z;
+      ekfTetherGeo.attributes.position.needsUpdate = true;
+      ekfTether.visible = true;
+    } else {
+      ekfTether.visible = false;
     }
   }
 
@@ -526,6 +656,7 @@ export function createPhysicsOverlay(scene) {
     trajectoryLine,
     predictedLine,
     glideSlopeGroup,
+    ekfGroup,
     setSVGFallback,
     setScaleMode,
     setOptions,
@@ -534,6 +665,7 @@ export function createPhysicsOverlay(scene) {
     setTrajectoryFromFrames,
     setPredictedTrajectory,
     setGlideSlopeCone,
+    setEkfEstimate,
     update,
     updateWindTunnel
   };

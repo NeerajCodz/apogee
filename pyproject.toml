@@ -23,6 +23,9 @@ where = [
   "packages/control",
   "packages/propulsion",
   "packages/guidance",
+  "packages/navigation",
+  "packages/telemetry",
+  "packages/vehicle_lab",
 ]
 
 [tool.setuptools.package-data]

@@ -12,6 +12,13 @@ import mujoco
 import numpy as np
 from apogee_aerodynamics import AerodynamicsModel, AtmosphereModel, WindModel
 from apogee_material import VehicleSpec, build_vehicle_spec, get_engine_cluster_preset
+from apogee_navigation import (
+    EKFConfig,
+    EKFState,
+    NavigationEKF,
+    SensorConfig,
+    SensorSuite,
+)
 from apogee_physics import (
     DroneshipMotionModel,
     DroneshipPose,
@@ -48,6 +55,7 @@ _ALLOWED_OPTIONS = {
     "sensor_noise",
     "sensor_latency_steps",
     "enable_slosh",
+    "use_ekf",
 }
 _SCENARIOS = (
     "train",
@@ -127,6 +135,7 @@ class RealisticRocketLandingEnv(gym.Env):
         sensor_noise: bool = False,
         sensor_latency_steps: int = 1,
         enable_slosh: bool = True,
+        use_ekf: bool = False,
         render_mode: str | None = None,
     ) -> None:
         if render_mode is not None:
@@ -171,6 +180,7 @@ class RealisticRocketLandingEnv(gym.Env):
         self._default_sensor_noise = bool(sensor_noise)
         self._default_sensor_latency_steps = int(sensor_latency_steps)
         self._default_enable_slosh = bool(enable_slosh)
+        self._default_use_ekf = bool(use_ekf)
 
         # Load MuJoCo model
         xml = (
@@ -242,8 +252,21 @@ class RealisticRocketLandingEnv(gym.Env):
         self._enable_slosh: bool = self._default_enable_slosh
         self._sensor_noise: bool = self._default_sensor_noise
         self._sensor_latency_steps: int = self._default_sensor_latency_steps
+        self._use_ekf: bool = self._default_use_ekf
         self._sensor_rng: np.random.Generator = np.random.default_rng(0)
         self._sensor_buffer: deque[np.ndarray] = deque()
+        self.sensor_suite: SensorSuite = SensorSuite(
+            SensorConfig(gps_latency_ticks=self._default_sensor_latency_steps),
+            seed=0,
+        )
+        self.ekf: NavigationEKF = NavigationEKF(
+            EKFConfig(
+                foot_z_m=self.vehicle_spec.foot_z_m,
+                foot_span_m=self.vehicle_spec.foot_radius_m,
+                foot_radius_m=_FOOT_RADIUS_M,
+            )
+        )
+        self._last_ekf_state: EKFState | None = None
         self._prev_ang_vel_body = np.zeros(3, dtype=np.float64)
 
         self._done = True
@@ -285,6 +308,19 @@ class RealisticRocketLandingEnv(gym.Env):
     ) -> np.ndarray:
         """Inject an instantaneous 3D crosswind gust impulse into the live wind model."""
         return self.wind.inject_gust(gust_world_mps, decay_time_s=decay_time_s)
+
+    def inject_sensor_fault(
+        self,
+        kind: str,
+        *,
+        duration_ticks: int | None = None,
+    ) -> dict[str, Any]:
+        """Inject or clear a navigation sensor fault (``gps_blackout``, ``imu_spike``, ``restore``)."""
+        result = self.sensor_suite.inject_fault(kind, duration_ticks=duration_ticks)
+        if self._use_ekf and self._last_physics:
+            self._last_physics["gps_healthy"] = bool(result["gps_healthy"])
+            self._last_physics["imu_healthy"] = bool(result["imu_healthy"])
+        return result
 
     def _rotation_matrix(self) -> np.ndarray:
         return self.data.xmat[self.rocket].reshape(3, 3).copy()
@@ -346,6 +382,7 @@ class RealisticRocketLandingEnv(gym.Env):
             "turbulence_intensity": self.wind.turbulence_intensity,
             "pad_mode": self._pad_mode,
             "sensor_noise": self._sensor_noise,
+            "use_ekf": self._use_ekf,
         }
 
     def _pad_pose_dict(self) -> dict[str, Any]:
@@ -626,6 +663,7 @@ class RealisticRocketLandingEnv(gym.Env):
         if self._sensor_latency_steps < 0:
             raise ValueError("sensor_latency_steps must be >= 0")
         self._enable_slosh = bool(opts.get("enable_slosh", self._default_enable_slosh))
+        self._use_ekf = bool(opts.get("use_ekf", self._default_use_ekf))
 
         # Rebuild vehicle/subsystems if material preset or engine cluster changed
         if (
@@ -701,6 +739,18 @@ class RealisticRocketLandingEnv(gym.Env):
         sensor_seed = int(self.np_random.integers(0, 2**31 - 1))
         self._sensor_rng = np.random.default_rng(sensor_seed)
         self._sensor_buffer.clear()
+        self.sensor_suite = SensorSuite(
+            SensorConfig(gps_latency_ticks=self._sensor_latency_steps),
+            seed=sensor_seed,
+        )
+        self.ekf = NavigationEKF(
+            EKFConfig(
+                foot_z_m=self.vehicle_spec.foot_z_m,
+                foot_span_m=self.vehicle_spec.foot_radius_m,
+                foot_radius_m=_FOOT_RADIUS_M,
+            )
+        )
+        self._last_ekf_state = None
 
         self._done = True
         mujoco.mj_resetData(self.model, self.data)
@@ -816,7 +866,70 @@ class RealisticRocketLandingEnv(gym.Env):
             leg_stroke_m=thermal0.leg_stroke_m,
         )
         clean_obs = self._clean_obs()
-        obs = self._apply_sensor_model(clean_obs, reset=True)
+        if self._use_ekf:
+            spec_force_b0 = aero0.force_body_n / max(
+                1.0, self._mass_props.total_mass_kg
+            )
+            reading0 = self.sensor_suite.sample(
+                time_s=0.0,
+                dt_s=0.0,
+                pos_world_m=self.data.qpos[:3].copy(),
+                vel_world_mps=lin_vel,
+                quat_wxyz=self._canonical_quat(),
+                ang_vel_body_radps=ang_vel_b,
+                specific_force_body_mps2=spec_force_b0,
+                alt_agl_m=alt_agl,
+                dynamic_pressure_kpa=aero0.dynamic_pressure_pa / 1000.0,
+                fuel_frac=self._mass_props.propellant_fraction,
+                com_z_m=float(self._mass_props.com_body_m[2]),
+                gimbal_rad=self.propulsion.gimbal_rad,
+                is_reset=True,
+            )
+            ekf0 = self.ekf.reset(
+                pos_world_m=reading0.gps_pos_world_m,
+                vel_world_mps=reading0.gps_vel_world_mps,
+                quat_wxyz=self._canonical_quat(),
+                ang_vel_body_radps=reading0.gyro_body_radps,
+                gravity_world_mps2=self.gravity.vector_world_at(alt_agl),
+            )
+            self._last_ekf_state = ekf0
+            obs = self.ekf.to_observation(
+                fuel_frac=reading0.fuel_frac,
+                com_z_m=reading0.com_z_m,
+                gimbal_rad=reading0.gimbal_rad,
+                dynamic_pressure_kpa=reading0.dynamic_pressure_kpa,
+                pad_pos_world_m=self._pad_pose.position_m,
+                pad_up_world=self._pad_pose.rot_pad_to_world[:, 2],
+            )
+            pos_true0 = self.data.qpos[:3].copy()
+            self._last_physics.update(
+                {
+                    "ekf_pos_m": [float(v) for v in ekf0.pos_world_m],
+                    "ekf_pos_error_m": float(
+                        np.linalg.norm(ekf0.pos_world_m - pos_true0)
+                    ),
+                    "ekf_vel_error_mps": float(
+                        np.linalg.norm(ekf0.vel_world_mps - lin_vel)
+                    ),
+                    "ekf_sigma_m": [float(v) for v in ekf0.pos_sigma_m],
+                    "ekf_wind_est_mps": [float(v) for v in ekf0.wind_est_mps],
+                    "gps_healthy": bool(reading0.gps_healthy),
+                    "imu_healthy": bool(reading0.imu_healthy),
+                }
+            )
+        else:
+            obs = self._apply_sensor_model(clean_obs, reset=True)
+            self._last_physics.update(
+                {
+                    "ekf_pos_m": [float(v) for v in self.data.qpos[:3]],
+                    "ekf_pos_error_m": 0.0,
+                    "ekf_vel_error_mps": 0.0,
+                    "ekf_sigma_m": [0.0, 0.0, 0.0],
+                    "ekf_wind_est_mps": [float(v) for v in wind0],
+                    "gps_healthy": True,
+                    "imu_healthy": True,
+                }
+            )
         self._last_physics["sensor_obs"] = [float(v) for v in obs]
 
         self._prev_potential = self._shaping_potential()
@@ -923,6 +1036,11 @@ class RealisticRocketLandingEnv(gym.Env):
         outcome: str | None = None
         support_force = 0.0
         total_dm_burned = 0.0
+        spec_force_body_accum = np.zeros(3, dtype=np.float64)
+        thrust_body_accum = np.zeros(3, dtype=np.float64)
+        spec_force_substeps = 0
+        last_air_density = self.atmosphere.planet.sea_level_density_kgm3
+        last_g_world = self.gravity.vector_world_at(0.0)
 
         for _ in range(self.control_substeps):
             # Trigger scheduled mid-flight engine failure if configured
@@ -1049,6 +1167,18 @@ class RealisticRocketLandingEnv(gym.Env):
             outcome, support_force = self._classify()
             self._last_ground_contact_n = support_force
 
+            spec_force_b_step = (
+                prop_out.thrust_vector_body_n
+                + aero_out.force_body_n
+                + slosh_force_b
+                + rot.T @ np.array([0.0, 0.0, support_force], dtype=np.float64)
+            ) / max(1.0, self._mass_props.total_mass_kg)
+            spec_force_body_accum += spec_force_b_step
+            thrust_body_accum += prop_out.thrust_vector_body_n
+            spec_force_substeps += 1
+            last_air_density = atmo.density_kgm3
+            last_g_world = g_world
+
             airspeed = float(np.linalg.norm(aero_out.relative_vel_world_mps))
             thermal_out = self.thermal.step(
                 dt_s=self.physics_dt_s,
@@ -1146,7 +1276,89 @@ class RealisticRocketLandingEnv(gym.Env):
 
         reward = float(dense_reward + terminal_reward)
         clean_obs = self._clean_obs()
-        obs = self._apply_sensor_model(clean_obs, reset=False)
+        if self._use_ekf:
+            pos_true = self.data.qpos[:3].copy()
+            rot_now = self._rotation_matrix()
+            ang_vel_b_now = rot_now.T @ ang_vel
+            avg_spec_force_b = (
+                spec_force_body_accum / spec_force_substeps
+                if spec_force_substeps > 0
+                else np.zeros(3, dtype=np.float64)
+            )
+            avg_thrust_b = (
+                thrust_body_accum / spec_force_substeps
+                if spec_force_substeps > 0
+                else np.zeros(3, dtype=np.float64)
+            )
+            alt_agl_now = self._altitude_agl()
+            reading = self.sensor_suite.sample(
+                time_s=float(self.data.time),
+                dt_s=dt_elapsed,
+                pos_world_m=pos_true,
+                vel_world_mps=lin_vel,
+                quat_wxyz=self._canonical_quat(),
+                ang_vel_body_radps=ang_vel_b_now,
+                specific_force_body_mps2=avg_spec_force_b,
+                alt_agl_m=alt_agl_now,
+                dynamic_pressure_kpa=float(
+                    self._last_physics.get("dynamic_pressure_pa", 0.0)
+                )
+                / 1000.0,
+                fuel_frac=self._mass_props.propellant_fraction,
+                com_z_m=float(self._mass_props.com_body_m[2]),
+                gimbal_rad=self.propulsion.gimbal_rad,
+                is_reset=False,
+            )
+            ekf_state = self.ekf.step(
+                reading,
+                dt_elapsed,
+                gravity_world_mps2=last_g_world,
+                expected_thrust_body_n=avg_thrust_b,
+                mass_kg=self._mass_props.total_mass_kg,
+                air_density_kgm3=last_air_density,
+                pad_pos_world_m=self._pad_pose.position_m,
+                pad_up_world=self._pad_pose.rot_pad_to_world[:, 2],
+                ground_contact_active=(support_force > 0.0),
+                side_area_m2=self.vehicle_spec.side_area_m2,
+                frontal_area_m2=self.vehicle_spec.reference_area_m2,
+            )
+            self._last_ekf_state = ekf_state
+            obs = self.ekf.to_observation(
+                fuel_frac=reading.fuel_frac,
+                com_z_m=reading.com_z_m,
+                gimbal_rad=reading.gimbal_rad,
+                dynamic_pressure_kpa=reading.dynamic_pressure_kpa,
+                pad_pos_world_m=self._pad_pose.position_m,
+                pad_up_world=self._pad_pose.rot_pad_to_world[:, 2],
+            )
+            self._last_physics.update(
+                {
+                    "ekf_pos_m": [float(v) for v in ekf_state.pos_world_m],
+                    "ekf_pos_error_m": float(
+                        np.linalg.norm(ekf_state.pos_world_m - pos_true)
+                    ),
+                    "ekf_vel_error_mps": float(
+                        np.linalg.norm(ekf_state.vel_world_mps - lin_vel)
+                    ),
+                    "ekf_sigma_m": [float(v) for v in ekf_state.pos_sigma_m],
+                    "ekf_wind_est_mps": [float(v) for v in ekf_state.wind_est_mps],
+                    "gps_healthy": bool(reading.gps_healthy),
+                    "imu_healthy": bool(reading.imu_healthy),
+                }
+            )
+        else:
+            obs = self._apply_sensor_model(clean_obs, reset=False)
+            self._last_physics.update(
+                {
+                    "ekf_pos_m": [float(v) for v in self.data.qpos[:3]],
+                    "ekf_pos_error_m": 0.0,
+                    "ekf_vel_error_mps": 0.0,
+                    "ekf_sigma_m": [0.0, 0.0, 0.0],
+                    "ekf_wind_est_mps": list(self._last_physics["wind_world_mps"]),
+                    "gps_healthy": True,
+                    "imu_healthy": True,
+                }
+            )
         self._last_physics["sensor_obs"] = [float(v) for v in obs]
 
         self._done = outcome is not None

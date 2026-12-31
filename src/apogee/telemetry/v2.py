@@ -55,6 +55,13 @@ PHYSICS_V2_OPTIONAL_KEYS: frozenset[str] = frozenset(
         "pad_quat_wxyz",
         "pad_vel_mps",
         "sensor_obs",
+        "ekf_pos_m",
+        "ekf_pos_error_m",
+        "ekf_vel_error_mps",
+        "ekf_sigma_m",
+        "ekf_wind_est_mps",
+        "gps_healthy",
+        "imu_healthy",
     }
 )
 
@@ -77,13 +84,19 @@ _PHYSICS_OPTIONAL_VECTORS: dict[str, int] = {
     "pad_quat_wxyz": 4,
     "pad_vel_mps": 3,
     "sensor_obs": 22,
+    "ekf_pos_m": 3,
+    "ekf_sigma_m": 3,
+    "ekf_wind_est_mps": 3,
 }
+
+_PHYSICS_OPTIONAL_BOOLS: frozenset[str] = frozenset({"gps_healthy", "imu_healthy"})
 
 _PHYSICS_SCALARS: frozenset[str] = PHYSICS_V2_KEYS - set(_PHYSICS_VECTORS)
 
 _PHYSICS_OPTIONAL_SCALARS: frozenset[str] = (
     PHYSICS_V2_OPTIONAL_KEYS
     - set(_PHYSICS_OPTIONAL_VECTORS)
+    - _PHYSICS_OPTIONAL_BOOLS
     - {"engine_health", "engine_throttles"}
 )
 
@@ -236,7 +249,7 @@ def _validate_physics(value: Any, path: str) -> None:
         ) and not (0.0 <= num <= 1.0 + 1e-9):
             raise TelemetryError(f"{path}.{key}: must lie in [0, 1]")
 
-    # Optional Phase 2 fields: validated strictly whenever present
+    # Optional Phase 2/3 fields: validated strictly whenever present
     for key, size in _PHYSICS_OPTIONAL_VECTORS.items():
         if key in phys:
             vec = _vector(phys[key], size, f"{path}.{key}")
@@ -244,6 +257,11 @@ def _validate_physics(value: Any, path: str) -> None:
                 math.hypot(*vec), 1.0, abs_tol=1e-4, rel_tol=0.0
             ):
                 raise TelemetryError(f"{path}.{key}: quaternion must have unit length")
+            if key == "ekf_sigma_m" and any(v < 0.0 for v in vec):
+                raise TelemetryError(f"{path}.{key}: sigma values must be nonnegative")
+    for key in _PHYSICS_OPTIONAL_BOOLS:
+        if key in phys and not isinstance(phys[key], bool):
+            raise TelemetryError(f"{path}.{key}: expected a boolean")
     if "engine_health" in phys:
         _bool_list(phys["engine_health"], f"{path}.engine_health")
     if "engine_throttles" in phys:
@@ -267,6 +285,8 @@ def _validate_physics(value: Any, path: str) -> None:
                 "stress_ratio",
                 "aero_heat_flux_w_m2",
                 "leg_stroke_m",
+                "ekf_pos_error_m",
+                "ekf_vel_error_mps",
             )
             and num < 0.0
         ):

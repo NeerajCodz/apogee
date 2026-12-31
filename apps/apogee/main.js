@@ -168,6 +168,8 @@ async function boot() {
     btnRollout: document.getElementById('btn-rollout'),
     btnKillEngine: document.getElementById('btn-kill-engine'),
     btnGust: document.getElementById('btn-gust'),
+    btnGpsBlackout: document.getElementById('btn-gps-blackout'),
+    btnEkfToggle: document.getElementById('btn-ekf-toggle'),
     btnExport: document.getElementById('btn-export'),
     btnImport: document.getElementById('btn-import'),
     fileInput: document.getElementById('file-input'),
@@ -176,6 +178,7 @@ async function boot() {
     planetSelect: document.getElementById('planet-select'),
     padSelect: document.getElementById('pad-select'),
     materialSelect: document.getElementById('material-select'),
+    propellantSelect: document.getElementById('propellant-select'),
     slGravity: document.getElementById('sl-gravity'),
     slWind: document.getElementById('sl-wind'),
     slWindDir: document.getElementById('sl-wind-dir'),
@@ -194,6 +197,7 @@ async function boot() {
     valTilt: document.getElementById('val-tilt'),
     chkPredicted: document.getElementById('chk-predicted'),
     chkGlideslope: document.getElementById('chk-glideslope'),
+    chkEkfEllipsoid: document.getElementById('chk-ekf-ellipsoid'),
     chkCutaway: document.getElementById('chk-cutaway'),
     chkVectors: document.getElementById('chk-vectors'),
     chkParticles: document.getElementById('chk-particles'),
@@ -212,6 +216,7 @@ async function boot() {
     hudVxy: document.getElementById('hud-vxy'),
     hudTilt: document.getElementById('hud-tilt'),
     hudG: document.getElementById('hud-g'),
+    hudEkf: document.getElementById('hud-ekf'),
     matChip: document.getElementById('mat-chip'),
     tGload: document.getElementById('t-gload'),
     barGload: document.getElementById('bar-gload'),
@@ -234,6 +239,7 @@ async function boot() {
     lblLox: document.getElementById('lbl-lox'),
     barRp1: document.getElementById('bar-rp1'),
     lblRp1: document.getElementById('lbl-rp1'),
+    lblFuelName: document.getElementById('lbl-fuel-name'),
     sparkAlt: document.getElementById('spark-alt'),
     sparkCtrl: document.getElementById('spark-ctrl'),
     sparkMass: document.getElementById('spark-mass'),
@@ -301,6 +307,9 @@ async function boot() {
   let timeOfDay = 'day';
   let engineCluster = 1;
   let engineHealth = [1.0];
+  let useEkf = false;
+  let gpsBlackout = false;
+  let customVehicle = null;
   let audioOn = false;
   let running = true;
   let samples = [];
@@ -371,6 +380,21 @@ async function boot() {
     if (qs.has('policy') && ['rl', 'gfold', 'mpc', 'autopilot', 'manual'].includes(qs.get('policy'))) {
       mode = qs.get('policy');
       el.policySelect.value = mode;
+    }
+    if (qs.has('propellant') && ['kerolox', 'methalox'].includes(qs.get('propellant'))) {
+      el.propellantSelect.value = qs.get('propellant');
+    }
+    if (qs.has('hullLength') || qs.has('hullRadius') || qs.has('legSpan')) {
+      customVehicle = {
+        hull_length_m: THREE.MathUtils.clamp(Number(qs.get('hullLength')) || 12.0, 6.0, 24.0),
+        hull_radius_m: THREE.MathUtils.clamp(Number(qs.get('hullRadius')) || 0.6, 0.3, 1.4),
+        wall_thickness_mm: THREE.MathUtils.clamp(Number(qs.get('wallMm')) || 5.5, 2.0, 12.0),
+        leg_span_m: THREE.MathUtils.clamp(Number(qs.get('legSpan')) || 2.4, 1.5, 5.0),
+        grid_fin_area_m2: THREE.MathUtils.clamp(Number(qs.get('gridFinArea')) || 0.85, 0.3, 2.0),
+        expansion_ratio: THREE.MathUtils.clamp(Number(qs.get('expansionRatio')) || 16, 8, 40),
+      };
+      showToast(`Loaded custom ${customVehicle.hull_length_m}m vehicle from Vehicle Lab`);
+      return;
     }
     showToast('Loaded mission design from Mission Planner');
   }
@@ -456,6 +480,9 @@ async function boot() {
       engine_cluster: engineCluster,
       gravity_mps2: parseFloat(el.slGravity.value),
       material_preset: el.materialSelect.value,
+      propellant_type: el.propellantSelect.value,
+      use_ekf: useEkf,
+      ...(customVehicle ?? {}),
       propellant_fraction: parseFloat(el.slFuel.value) / 100,
       wind_speed_mps: parseFloat(el.slWind.value),
       wind_dir_deg: parseFloat(el.slWindDir.value),
@@ -515,6 +542,12 @@ async function boot() {
         nozzle_temp_k: p.nozzle_temp_k ?? 320 + thr01 * 1800,
         leg_deploy: p.leg_deploy ?? ((raw.rocket?.position_m?.[2] ?? 50) < 28 ? 1 : 0),
         ground_contact_n: p.ground_contact_n ?? 0,
+        ekf_pos_m: p.ekf_pos_m ?? null,
+        ekf_pos_error_m: p.ekf_pos_error_m ?? 0,
+        ekf_vel_error_mps: p.ekf_vel_error_mps ?? 0,
+        ekf_sigma_m: p.ekf_sigma_m ?? 0.25,
+        gps_healthy: p.gps_healthy ?? true,
+        imu_healthy: p.imu_healthy ?? true,
       },
     };
   }
@@ -540,8 +573,11 @@ async function boot() {
     prevPos = null;
     prevTime = 0;
     autoFaultFired = false;
+    gpsBlackout = false;
+    el.btnGpsBlackout.textContent = 'GPS Blackout';
+    el.btnGpsBlackout.classList.remove('active');
     engineHealth = Array.from({ length: engineCluster }, () => 1.0);
-    el.faultBadge.textContent = 'NOMINAL';
+    el.faultBadge.textContent = useEkf ? 'EKF LOCK' : 'NOMINAL';
     el.hudPolicyTag.textContent = mode.toUpperCase();
 
     audioEngine.reset();
@@ -549,9 +585,26 @@ async function boot() {
     vectors.clearTrajectory();
 
     applyEnvironmentVisuals();
-    rocket.setMaterialPreset(cfg.material_preset);
-    rocket.setEngineCluster(engineCluster);
+    if (customVehicle) {
+      rocket.setVehicleGeometry({
+        hullLengthM: customVehicle.hull_length_m,
+        hullRadiusM: customVehicle.hull_radius_m,
+        legSpanM: customVehicle.leg_span_m,
+        engineCluster,
+        materialPreset: cfg.material_preset,
+        propellantType: cfg.propellant_type,
+        gridFinAreaM2: customVehicle.grid_fin_area_m2,
+        expansionRatio: customVehicle.expansion_ratio,
+      });
+    } else {
+      rocket.setMaterialPreset(cfg.material_preset);
+      rocket.setEngineCluster(engineCluster);
+      rocket.setPropellantType(cfg.propellant_type);
+    }
     rocket.setEngineHealth(engineHealth);
+    particles.setPropellantType(cfg.propellant_type);
+    el.lblFuelName.textContent = cfg.propellant_type === 'methalox' ? 'CH4' : 'RP-1';
+    el.barRp1.className = 'bar-fill ' + (cfg.propellant_type === 'methalox' ? 'emerald' : 'amber');
     el.matChip.textContent = (MATERIAL_SPECS[cfg.material_preset]?.label ?? cfg.material_preset).toUpperCase();
     manualState.throttle = 0.56;
     updateGlideSlopeOverlay();
@@ -615,6 +668,32 @@ async function boot() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ session_id: sessionId, fault: 'engine_out', engine_index: failIdx }),
+        });
+      } catch { /* client fault already active */ }
+    }
+  }
+
+  async function triggerGpsBlackout() {
+    if (!useEkf) {
+      useEkf = true;
+      el.btnEkfToggle.textContent = 'EKF Nav: ON';
+      el.btnEkfToggle.classList.add('active');
+    }
+    gpsBlackout = !gpsBlackout;
+    const faultKind = gpsBlackout ? 'gps_blackout' : 'restore';
+    liveSim.injectFault(faultKind);
+    el.btnGpsBlackout.textContent = gpsBlackout ? 'Restore GPS' : 'GPS Blackout';
+    el.btnGpsBlackout.classList.toggle('active', gpsBlackout);
+    el.faultBadge.textContent = gpsBlackout ? 'GPS BLACKOUT' : 'EKF LOCK';
+    showToast(gpsBlackout
+      ? 'FAULT INJECTED: GPS Blackout — EKF inertial dead-reckoning (3σ growing)'
+      : 'GPS / Optical Beacon Restored — EKF covariance converging');
+    if (serverOnline && sessionId) {
+      try {
+        await fetch('/api/sim/sensor_fault', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id: sessionId, fault: faultKind }),
         });
       } catch { /* client fault already active */ }
     }
@@ -718,11 +797,18 @@ async function boot() {
       rcsTorque: p.rcs_torque_body_nm,
       padY: padZ,
       padMode: el.padSelect.value,
+      propellantType: el.propellantSelect.value,
       gravityMag: Math.abs(p.gravity_world_mps2?.[2] ?? 9.81),
       outcome: sample.outcome,
     });
 
     vectors.update({ rocketGroup: rocket.root, nozzlePos: nozzle.position, physics: p });
+    if (useEkf && el.chkEkfEllipsoid.checked && Array.isArray(p.ekf_pos_m)) {
+      const estThree = new THREE.Vector3(p.ekf_pos_m[0], p.ekf_pos_m[2], -p.ekf_pos_m[1]);
+      vectors.setEkfEstimate(estThree, p.ekf_sigma_m ?? 0.45, true, posThree);
+    } else {
+      vectors.setEkfEstimate(null, 0, false);
+    }
     if (!isReset && mode !== 'replay') {
       vectors.pushTrajectoryPoint(posThree, speedMag);
     }
@@ -792,6 +878,13 @@ async function boot() {
     el.hudVxy.textContent = `${Math.hypot(vx, vy).toFixed(2)} m/s`;
     el.hudTilt.textContent = `${tiltDeg.toFixed(1)}°`;
     el.hudG.textContent = `${p.g_load.toFixed(2)} g`;
+    if (useEkf) {
+      el.hudEkf.textContent = p.gps_healthy === false
+        ? `${(p.ekf_pos_error_m ?? 0).toFixed(2)}m · NO GPS`
+        : `${(p.ekf_pos_error_m ?? 0).toFixed(2)}m · 3σ ${((p.ekf_sigma_m ?? 0) * 3).toFixed(1)}`;
+    } else {
+      el.hudEkf.textContent = 'TRUTH';
+    }
     el.hudPhase.textContent = sample.outcome
       ? sample.outcome.replace('_', ' ').toUpperCase()
       : agl < 22 ? 'TERMINAL LANDING BURN' : p.hull_temp_k > 430 ? 'AERO-THERMAL REENTRY' : 'POWERED DESCENT';
@@ -924,6 +1017,21 @@ async function boot() {
 
   el.btnKillEngine.addEventListener('click', triggerKillEngine);
   el.btnGust.addEventListener('click', triggerCrosswindGust);
+  el.btnGpsBlackout.addEventListener('click', triggerGpsBlackout);
+  el.btnEkfToggle.addEventListener('click', () => {
+    useEkf = !useEkf;
+    el.btnEkfToggle.textContent = useEkf ? 'EKF Nav: ON' : 'EKF Nav: OFF';
+    el.btnEkfToggle.classList.toggle('active', useEkf);
+    resetSimulation();
+  });
+  el.propellantSelect.addEventListener('change', () => {
+    const pType = el.propellantSelect.value;
+    rocket.setPropellantType(pType);
+    particles.setPropellantType(pType);
+    el.lblFuelName.textContent = pType === 'methalox' ? 'CH4' : 'RP-1';
+    el.barRp1.className = 'bar-fill ' + (pType === 'methalox' ? 'emerald' : 'amber');
+    resetSimulation();
+  });
 
   el.btnPlay.addEventListener('click', () => {
     if (liveSim.getState()?.done && mode !== 'replay') {

@@ -32,11 +32,13 @@
 
     <nav class="app-switcher" aria-label="APOGEE Applications">
       <a class="nav-pill active" data-app="apogee" href="/apogee/">APOGEE Sim</a>
+      <a class="nav-pill" data-app="vehicle-lab" href="/vehicle-lab/">Vehicle Lab</a>
+      <a class="nav-pill" data-app="flight-forensics" href="/flight-forensics/">Forensics</a>
       <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
       <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Mission Planner</a>
       <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
       <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
-      <a class="nav-pill" data-app="viewer" href="/viewer/">Flight Replay</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Replay</a>
     </nav>
 
     <div class="header-actions">
@@ -99,6 +101,10 @@
           <button id="btn-kill-engine" class="btn-danger" title="Kill an active engine mid-flight to test asymmetric TVC recovery">Kill Engine</button>
           <button id="btn-gust" class="btn-warn" title="Inject a sudden 18 m/s lateral crosswind gust impulse">Crosswind Gust</button>
         </div>
+        <div class="fault-row" style="margin-top:6px">
+          <button id="btn-gps-blackout" class="btn-warn" title="Toggle GPS/Optical beacon blackout to test EKF dead-reckoning">GPS Blackout</button>
+          <button id="btn-ekf-toggle" class="btn-secondary" title="Toggle closed-loop ES-EKF sensor fusion & 3-sigma ellipsoid">EKF Nav: OFF</button>
+        </div>
       </div>
 
       <div class="panel-section">
@@ -138,6 +144,13 @@
             <option value="al_li_2195" selected>Al-Li 2195 Alloy (2710 kg/m³)</option>
             <option value="steel_304l">304L Stainless Steel (8000 kg/m³)</option>
             <option value="carbon_composite">Carbon-Epoxy Composite (1600 kg/m³)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="propellant-select">Propellant Chemistry</label>
+          <select id="propellant-select">
+            <option value="kerolox" selected>LOX / RP-1 (Kerolox · Amber Plume)</option>
+            <option value="methalox">LOX / CH4 (Methalox · Raptor Blue-Violet)</option>
           </select>
         </div>
         <div class="slider-field">
@@ -204,6 +217,7 @@
         </div>
         <label class="toggle-row"><input id="chk-predicted" type="checkbox" checked><span>Predicted G-FOLD Trajectory</span></label>
         <label class="toggle-row"><input id="chk-glideslope" type="checkbox"><span>Glide-Slope Approach Cone</span></label>
+        <label class="toggle-row"><input id="chk-ekf-ellipsoid" type="checkbox" checked><span>EKF 3σ Uncertainty Ellipsoid</span></label>
         <label class="toggle-row"><input id="chk-cutaway" type="checkbox"><span>Propellant Tank X-Ray Cutaway</span></label>
         <label class="toggle-row"><input id="chk-vectors" type="checkbox" checked><span>CoM / CoP &amp; Force Vectors</span></label>
         <label class="toggle-row"><input id="chk-particles" type="checkbox" checked><span>Exhaust, Dust &amp; Wind Particles</span></label>
@@ -238,6 +252,7 @@
           <div class="pfd-pill"><span class="k">V_XY</span><strong id="hud-vxy">2.4 m/s</strong></div>
           <div class="pfd-pill"><span class="k">TILT</span><strong id="hud-tilt">6.0°</strong></div>
           <div class="pfd-pill"><span class="k">G-LOAD</span><strong id="hud-g">1.00 g</strong></div>
+          <div class="pfd-pill"><span class="k">EKF ERR</span><strong id="hud-ekf">TRUTH</strong></div>
         </div>
 
         <!-- Bottom-left HUD: Manual Flight Key Guide (visible in Manual mode) -->
@@ -353,7 +368,7 @@
             <b id="lbl-lox">68%</b>
           </div>
           <div class="tank-row">
-            <span>RP-1</span>
+            <span id="lbl-fuel-name">RP-1</span>
             <div class="bar-track"><div id="bar-rp1" class="bar-fill amber" style="width:68%"></div></div>
             <b id="lbl-rp1">68%</b>
           </div>

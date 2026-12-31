@@ -242,7 +242,7 @@ async function boot() {
 
   function applyReportToUI(report, params) {
     currentReport = report;
-    const mb = report.mass_breakdown_kg ?? {};
+    const mb = report.mass_breakdown_kg ?? report.mass_breakdown ?? report;
     const dryKg = report.dry_mass_kg ?? 1;
     const wetKg = report.wet_mass_kg ?? 1;
     const propKg = report.propellant_kg ?? 0;

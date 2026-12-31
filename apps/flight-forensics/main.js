@@ -486,28 +486,30 @@ async function boot() {
   }
 
   function applyMonteCarloResult(mc) {
-    currentMcResult = mc;
+    const runs = Array.isArray(mc.runs) ? mc.runs : Array.isArray(mc.trials) ? mc.trials : [];
+    const normalizedMc = { ...mc, runs, n_trials: mc.n_trials ?? mc.num_trials ?? runs.length };
+    currentMcResult = normalizedMc;
     selectedTrialIdx = 0;
-    const ratePct = (mc.landing_rate ?? 0) * 100;
-    el.mcStatusChip.textContent = `${mc.n_trials} RUNS`;
+    const ratePct = (normalizedMc.landing_rate ?? 0) * 100;
+    el.mcStatusChip.textContent = `${normalizedMc.n_trials} RUNS`;
     el.mcRateChip.textContent = `${ratePct.toFixed(0)}% LANDED`;
     el.mcRateChip.className = 'chip ' + (ratePct >= 85 ? 'ok' : ratePct >= 60 ? 'warn' : 'bad');
 
-    el.mcCep50.textContent = `${(mc.cep50_m ?? 0).toFixed(2)} m`;
-    el.mcCep90.textContent = `${(mc.cep90_m ?? 0).toFixed(2)} m`;
-    el.mcEllA.textContent = `${(mc.error_ellipse_95?.semi_major_m ?? 0).toFixed(2)} m`;
-    el.mcEllB.textContent = `${(mc.error_ellipse_95?.semi_minor_m ?? 0).toFixed(2)} m`;
-    el.mcFuelP.textContent = `${(mc.fuel_percentiles?.p10 ?? 0).toFixed(0)}% / ${(mc.fuel_percentiles?.p50 ?? 0).toFixed(0)}%`;
-    el.mcVzP.textContent = `${(mc.touchdown_speed_mps?.mean ?? 0).toFixed(2)} / ${(mc.touchdown_speed_mps?.p90 ?? 0).toFixed(2)}`;
+    el.mcCep50.textContent = `${(normalizedMc.cep50_m ?? 0).toFixed(2)} m`;
+    el.mcCep90.textContent = `${(normalizedMc.cep90_m ?? 0).toFixed(2)} m`;
+    el.mcEllA.textContent = `${(normalizedMc.error_ellipse_95?.semi_major_m ?? 0).toFixed(2)} m`;
+    el.mcEllB.textContent = `${(normalizedMc.error_ellipse_95?.semi_minor_m ?? 0).toFixed(2)} m`;
+    el.mcFuelP.textContent = `${(normalizedMc.fuel_percentiles?.p10 ?? 0).toFixed(0)}% / ${(normalizedMc.fuel_percentiles?.p50 ?? 0).toFixed(0)}%`;
+    const vzStats = normalizedMc.touchdown_speed_mps ?? normalizedMc.touchdown_vz_stats ?? {};
+    el.mcVzP.textContent = `${(vzStats.mean ?? 0).toFixed(2)} / ${(vzStats.p90 ?? 0).toFixed(2)}`;
 
-    renderMonteCarloEllipse(el.svgMcBullseye, mc, { selectedIndex: 0 });
+    renderMonteCarloEllipse(el.svgMcBullseye, normalizedMc, { selectedIndex: 0 });
     bindBullseyeClicks();
 
-    const runs = mc.runs ?? [];
     renderHistogram(el.svgHistFuel, runs.map((r) => r.fuel_pct ?? 0), { color: '#38e0a8', bins: 7, unit: '%' });
     renderHistogram(el.svgHistVz, runs.map((r) => r.vz_mps ?? 0), { color: '#ff8a4c', bins: 7, unit: 'm/s' });
 
-    const tax = mc.failure_taxonomy ?? {};
+    const tax = normalizedMc.failure_taxonomy ?? {};
     const failEntries = Object.entries(tax).sort((a, b) => b[1] - a[1]);
     if (!failEntries.length) {
       el.mcFailureBody.innerHTML = '<tr><td colspan="3" class="muted">Zero failures — 100% mission success!</td></tr>';
@@ -532,10 +534,10 @@ async function boot() {
 
     env.setEnvironmentMode({
       planet: 'earth',
-      padMode: mc.scenario === 'droneship' ? 'droneship' : 'fixed',
+      padMode: (normalizedMc.scenario ?? normalizedMc.config?.scenario) === 'droneship' ? 'droneship' : 'fixed',
       timeOfDay: 'day',
     });
-    renderMc3DMarkers(mc);
+    renderMc3DMarkers(normalizedMc);
     if (runs.length) previewMcTrial(0);
   }
 
@@ -545,6 +547,7 @@ async function boot() {
       policy: el.mcPolicy.value,
       scenario: el.mcScenario.value,
       n_trials: mcTrialCount,
+      num_trials: mcTrialCount,
       seed: 1000,
     };
     let result = null;
@@ -557,7 +560,8 @@ async function boot() {
         });
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data?.runs) && data.runs.length) result = data;
+          const list = Array.isArray(data?.runs) ? data.runs : Array.isArray(data?.trials) ? data.trials : [];
+          if (list.length) result = data;
         }
       } catch { /* fallback below */ }
     }

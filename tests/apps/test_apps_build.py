@@ -14,10 +14,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 THREE_ROOT = REPO_ROOT / "apps" / "viewer" / "node_modules" / "three"
 UI_SRC = REPO_ROOT / "packages" / "ui" / "src"
 
-APPS = ("apogee", "mission-planner", "fleet-arena", "wind-tunnel", "rl-lab")
+APPS = (
+    "apogee",
+    "vehicle-lab",
+    "flight-forensics",
+    "mission-planner",
+    "fleet-arena",
+    "wind-tunnel",
+    "rl-lab",
+)
 REQUIRED_FILES = ("index.html", "main.js", "style.css", "build.js", "README.md")
 SWITCHER_ROUTES = (
     "/apogee/",
+    "/vehicle-lab/",
+    "/flight-forensics/",
     "/fleet-arena/",
     "/mission-planner/",
     "/wind-tunnel/",

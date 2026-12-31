@@ -244,7 +244,11 @@ export function renderMonteCarloEllipse(svgEl, mcResult = {}, {
   selectedIndex = -1
 } = {}) {
   if (!svgEl) return;
-  const runs = Array.isArray(mcResult.runs) ? mcResult.runs : [];
+  const runs = Array.isArray(mcResult.runs)
+    ? mcResult.runs
+    : Array.isArray(mcResult.trials)
+      ? mcResult.trials
+      : [];
   const cep50 = Number(mcResult.cep50_m ?? 0);
   const cep90 = Number(mcResult.cep90_m ?? 0);
   const ell = mcResult.error_ellipse_95 ?? {};

@@ -167,6 +167,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 
 .btn-secondary { background: #122232; }
+.btn-secondary.active {
+  background: rgba(63, 220, 197, 0.18);
+  border-color: rgba(63, 220, 197, 0.55);
+  color: #9bf7ea;
+  font-weight: 600;
+}
 .btn-danger {
   background: rgba(255, 93, 108, 0.16);
   border-color: rgba(255, 93, 108, 0.52);
@@ -178,6 +184,11 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   border-color: rgba(255, 184, 56, 0.48);
   color: #ffd88a;
   font-weight: 600;
+}
+.btn-warn.active {
+  background: rgba(255, 93, 108, 0.28);
+  border-color: rgba(255, 93, 108, 0.72);
+  color: #ffd1d6;
 }
 
 .btn-ghost {

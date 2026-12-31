@@ -6,9 +6,19 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const apps = ['apogee', 'mission-planner', 'fleet-arena', 'wind-tunnel', 'rl-lab'];
+const apps = [
+  'apogee',
+  'vehicle-lab',
+  'flight-forensics',
+  'mission-planner',
+  'fleet-arena',
+  'wind-tunnel',
+  'rl-lab',
+];
 const switcherRoutes = [
   '/apogee/',
+  '/vehicle-lab/',
+  '/flight-forensics/',
   '/fleet-arena/',
   '/mission-planner/',
   '/wind-tunnel/',

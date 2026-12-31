@@ -411,6 +411,8 @@ def test_multi_app_static_routes_and_graceful_fallback(live_server):
     base_url, _ = live_server
     for route in (
         "/apogee/",
+        "/vehicle-lab/",
+        "/flight-forensics/",
         "/fleet-arena/",
         "/mission-planner/",
         "/wind-tunnel/",
@@ -422,3 +424,178 @@ def test_multi_app_static_routes_and_graceful_fallback(live_server):
             assert resp.headers.get("Access-Control-Allow-Origin") == "*"
             body = resp.read().decode("utf-8")
             assert "<html" in body.lower() or "<!doctype" in body.lower()
+
+
+def test_phase3_vehicle_design_forensics_montecarlo_and_ekf_sensor_faults(live_server):
+    base_url, _ = live_server
+
+    # 1. Presets include Phase 3 propellants, vehicle_presets, engine_clusters, sensor_faults
+    status, presets = _http_json(base_url, "/api/presets")
+    assert status == 200
+    assert {p["key"] for p in presets["propellants"]} == {"kerolox", "methalox"}
+    assert len(presets["vehicle_presets"]) >= 4
+    assert set(presets["sensor_faults"]) == {"gps_blackout", "imu_spike", "restore"}
+
+    # 2. POST /api/vehicle/design (parametric Methalox custom rocket)
+    status, design = _http_json(
+        base_url,
+        "/api/vehicle/design",
+        method="POST",
+        payload={
+            "hull_length_m": 16.0,
+            "hull_radius_m": 0.85,
+            "wall_thickness_mm": 7.0,
+            "material_preset": "steel_304l",
+            "propellant_type": "methalox",
+            "engine_cluster": 3,
+            "expansion_ratio": 22.0,
+            "leg_span_m": 3.2,
+            "grid_fin_area_m2": 1.2,
+            "propellant_fraction": 0.85,
+            "planet": "mars",
+        },
+    )
+    assert status == 200
+    assert design["propellant_type"] == "methalox"
+    assert design["dry_mass_kg"] > 0.0
+    assert design["wet_mass_kg"] > design["dry_mass_kg"]
+    assert design["delta_v_mps"] > 2000.0
+    assert design["twr_wet"] > 1.0
+    assert design["max_bending_safety_factor"] > 0.0
+
+    # Invalid vehicle param returns 400
+    status, _ = _http_json(
+        base_url,
+        "/api/vehicle/design",
+        method="POST",
+        payload={"hull_length_m": 99.0},
+    )
+    assert status == 400
+
+    # 3. Reset with use_ekf=True + propellant_type="methalox", step, inject sensor faults, and analyze session forensics
+    status, reset_res = _http_json(
+        base_url,
+        "/api/sim/reset",
+        method="POST",
+        payload={
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_type": "methalox",
+            "use_ekf": True,
+            "sensor_noise": True,
+            "wind_speed_mps": 4.0,
+            "seed": 77,
+            "policy": "autopilot",
+        },
+    )
+    assert status == 200
+    sid = reset_res["session_id"]
+    assert reset_res["vehicle"]["propellant_type"] == "methalox"
+    assert "ekf_pos_error_m" in reset_res["sample"]["physics"]
+
+    status, step1 = _http_json(
+        base_url,
+        "/api/sim/step",
+        method="POST",
+        payload={"session_id": sid, "steps": 10, "policy": "autopilot"},
+    )
+    assert status == 200
+    assert len(step1["samples"]) == 10
+
+    for fault_name in ("gps_blackout", "imu_spike", "restore"):
+        status, f_res = _http_json(
+            base_url,
+            "/api/sim/sensor_fault",
+            method="POST",
+            payload={"session_id": sid, "fault": fault_name},
+        )
+        assert status == 200
+        assert f_res["ok"] is True
+        assert f_res["fault"] == fault_name
+        status, _ = _http_json(
+            base_url,
+            "/api/sim/step",
+            method="POST",
+            payload={"session_id": sid, "steps": 5, "policy": "autopilot"},
+        )
+        assert status == 200
+
+    # Invalid sensor fault returns 400; unknown session returns 404
+    status, _ = _http_json(
+        base_url,
+        "/api/sim/sensor_fault",
+        method="POST",
+        payload={"session_id": sid, "fault": "bad_fault"},
+    )
+    assert status == 400
+    status, _ = _http_json(
+        base_url,
+        "/api/sim/sensor_fault",
+        method="POST",
+        payload={"session_id": "missing_sid", "fault": "gps_blackout"},
+    )
+    assert status == 404
+
+    # 4. POST /api/forensics/analyze via active {session_id}
+    status, f_sess = _http_json(
+        base_url,
+        "/api/forensics/analyze",
+        method="POST",
+        payload={"session_id": sid},
+    )
+    assert status == 200
+    assert "delta_v" in f_sess
+    assert "grade" in f_sess
+    assert "mass_audit" in f_sess
+
+    # 5. POST /api/sim/rollout with use_ekf=True + propellant_type="methalox" -> POST /api/forensics/analyze with full v2 recording
+    status, rec = _http_json(
+        base_url,
+        "/api/sim/rollout",
+        method="POST",
+        payload={
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_type": "methalox",
+            "use_ekf": True,
+            "wind_speed_mps": 3.0,
+            "initial_pos_m": [2.0, -2.0, 35.0],
+            "initial_vel_mps": [0.0, 0.0, -5.0],
+            "initial_tilt_deg": 2.0,
+            "seed": 12,
+            "policy": "autopilot",
+            "max_seconds": 25.0,
+        },
+    )
+    assert status == 200
+    assert rec["vehicle"]["propellant_type"] == "methalox"
+    assert parse_recording_v2(rec)["schema_version"] == 2
+
+    status, f_rec = _http_json(
+        base_url,
+        "/api/forensics/analyze",
+        method="POST",
+        payload=rec,
+    )
+    assert status == 200
+    assert f_rec["delta_v"]["total_expended_mps"] > 0.0
+    assert f_rec["mass_audit"]["conserved"] is True
+
+    # 6. POST /api/montecarlo/run
+    status, mc = _http_json(
+        base_url,
+        "/api/montecarlo/run",
+        method="POST",
+        payload={
+            "policy": "autopilot",
+            "num_trials": 3,
+            "base_seed": 5200,
+            "scenario": "windy",
+            "max_seconds": 30.0,
+        },
+    )
+    assert status == 200
+    assert mc["num_trials"] == 3
+    assert len(mc["trials"]) == 3
+    assert 0.0 <= mc["cep50_m"] <= mc["cep90_m"]
+    assert mc["error_ellipse_95"]["confidence"] == 0.95

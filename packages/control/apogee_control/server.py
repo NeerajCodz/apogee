@@ -1,17 +1,21 @@
 """Thread-safe HTTP backend server for APOGEE Live Simulation, Guidance, Arena & RL Studio.
 
 Serves:
-- Multi-app static UIs (`/`, `/apogee/`, `/fleet-arena/`, `/mission-planner/`, `/wind-tunnel/`, `/rl-lab/`, `/viewer/`)
+- Multi-app static UIs (`/`, `/apogee/`, `/vehicle-lab/`, `/flight-forensics/`, `/fleet-arena/`, `/mission-planner/`, `/wind-tunnel/`, `/rl-lab/`, `/viewer/`)
 - `GET  /api/health`
 - `GET  /api/presets`
 - `GET  /api/scenarios`
 - `POST /api/sim/reset`
 - `POST /api/sim/step`
 - `POST /api/sim/fault`
+- `POST /api/sim/sensor_fault`
 - `POST /api/sim/rollout`
 - `POST /api/sim/evaluate`
 - `POST /api/guidance/trajectory`
 - `POST /api/arena/compare`
+- `POST /api/vehicle/design`
+- `POST /api/forensics/analyze`
+- `POST /api/montecarlo/run`
 - `POST /api/train/start`
 - `GET  /api/train/status?job_id=...`
 - `POST /api/wind-tunnel/analyze`
@@ -46,8 +50,20 @@ from apogee_aerodynamics import (
     list_planet_presets,
 )
 from apogee_guidance import AdaptiveMPCController, GFOLDGuidance, plan_trajectory
-from apogee_material import build_vehicle_spec, list_hull_presets
+from apogee_material import (
+    build_vehicle_spec,
+    list_engine_cluster_presets,
+    list_hull_presets,
+)
 from apogee_physics import compute_mass_properties
+from apogee_vehicle_lab import (
+    VEHICLE_PRESETS,
+    design_vehicle,
+    get_propellant_spec,
+    list_propellant_specs,
+    list_vehicle_presets,
+    run_monte_carlo,
+)
 
 import apogee.envs  # noqa: F401 - ensure Apogee/RealisticRocketLanding-v1 is registered
 from apogee.envs import realistic_rocket as _rr_mod
@@ -69,12 +85,14 @@ from apogee_control.realistic_train import (
     train_realistic,
 )
 
-SERVER_VERSION = "2.1"
-MAX_REQUEST_BYTES = 1_048_576
+SERVER_VERSION = "3.0"
+MAX_REQUEST_BYTES = 4_194_304
 MAX_SESSIONS = 16
 MAX_STEP_BATCH = 250
+MAX_SESSION_HISTORY = 5000
 SUPPORTED_POLICIES = ("rl", "gfold", "mpc", "autopilot", "manual", "random")
 SUPPORTED_FAULTS = ("engine_out", "gust_impulse")
+SUPPORTED_SENSOR_FAULTS = ("gps_blackout", "imu_spike", "restore")
 
 SCENARIO_PRESETS: tuple[dict[str, Any], ...] = (
     {
@@ -249,6 +267,27 @@ SCENARIO_PRESETS: tuple[dict[str, Any], ...] = (
             "sensor_noise": True,
         },
     },
+    {
+        "key": "ekf_navigation",
+        "name": "Closed-Loop ES-EKF Sensor Fusion",
+        "description": "15-state Error-State EKF fusing noisy 6-DOF IMU, radar altimeter, and GPS beacon.",
+        "defaults": {
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "propellant_type": "methalox",
+            "propellant_fraction": 0.85,
+            "wind_speed_mps": 5.5,
+            "wind_dir_deg": 45.0,
+            "turbulence": 0.4,
+            "initial_pos_m": [6.0, -5.0, 55.0],
+            "initial_vel_mps": [-1.2, 0.9, -6.5],
+            "initial_tilt_deg": 4.0,
+            "pad_mode": "fixed",
+            "engine_cluster": 3,
+            "sensor_noise": True,
+            "use_ekf": True,
+        },
+    },
 )
 
 _SCENARIO_BY_KEY: dict[str, dict[str, Any]] = {s["key"]: s for s in SCENARIO_PRESETS}
@@ -408,7 +447,13 @@ def _parse_reset_payload(
         "max_seconds": max_seconds,
     }
 
-    # Forward Phase 2 physics options automatically when supported by the live env.
+    # Validate optional Phase 3 propellant_type (kerolox / methalox)
+    propellant_type = str(
+        payload.get("propellant_type", defaults.get("propellant_type", "kerolox"))
+    ).lower()
+    get_propellant_spec(propellant_type)
+
+    # Forward Phase 2/3 physics options automatically when supported by the live env.
     for opt_name in (
         "pad_mode",
         "engine_cluster",
@@ -418,6 +463,8 @@ def _parse_reset_payload(
         "sensor_noise",
         "sensor_latency_steps",
         "enable_slosh",
+        "use_ekf",
+        "propellant_type",
     ):
         val = payload.get(opt_name, defaults.get(opt_name))
         if val is None:
@@ -683,6 +730,38 @@ def compute_guidance_trajectory(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def compute_vehicle_design(payload: dict[str, Any]) -> dict[str, Any]:
+    """Design a custom parametric rocket via `apogee_vehicle_lab.design_vehicle`."""
+    params: dict[str, Any] = {}
+    preset_key = payload.get("preset")
+    if preset_key is not None:
+        key = str(preset_key).strip().lower()
+        if key not in VEHICLE_PRESETS:
+            raise ValueError(
+                f"unknown vehicle preset {preset_key!r}; expected one of {sorted(VEHICLE_PRESETS)}"
+            )
+        from dataclasses import asdict
+
+        params.update(asdict(VEHICLE_PRESETS[key]))
+    for k, v in payload.items():
+        if k != "preset" and v is not None:
+            params[k] = v
+    return design_vehicle(params)
+
+
+def compute_flight_forensics(
+    recording: dict[str, Any], *, include_csv: bool = False
+) -> dict[str, Any]:
+    """Run post-flight physics conservation & delta-v loss forensics via `apogee_telemetry`."""
+    from apogee_telemetry import analyze_flight, export_csv
+
+    report = analyze_flight(recording)
+    if include_csv:
+        report = dict(report)
+        report["csv"] = export_csv(recording)
+    return report
+
+
 @dataclass
 class _SimSession:
     session_id: str
@@ -698,6 +777,7 @@ class _SimSession:
     outcome: str | None = None
     vehicle: dict[str, Any] = field(default_factory=dict)
     environment: dict[str, Any] = field(default_factory=dict)
+    samples: list[dict[str, Any]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -765,6 +845,13 @@ class SimSessionManager:
             if rl_policy is not None:
                 rl_policy.reset(env)
             session_id = uuid4().hex[:12]
+            vehicle_meta = dict(info["vehicle"])
+            prop_type = str(payload.get("propellant_type", "kerolox")).lower()
+            vehicle_meta.setdefault("propellant_type", prop_type)
+            env_meta = dict(info["environment"])
+            if "use_ekf" in payload:
+                env_meta.setdefault("use_ekf", bool(payload["use_ekf"]))
+            init_sample = _sample_from_env(obs, info, action=None)
             session = _SimSession(
                 session_id=session_id,
                 env=env,
@@ -775,8 +862,9 @@ class SimSessionManager:
                 rl_policy=rl_policy,
                 last_obs=obs,
                 last_info=info,
-                vehicle=dict(info["vehicle"]),
-                environment=dict(info["environment"]),
+                vehicle=vehicle_meta,
+                environment=env_meta,
+                samples=[init_sample],
             )
         except Exception:
             env.close()
@@ -797,8 +885,69 @@ class SimSessionManager:
             "session_id": session_id,
             "vehicle": session.vehicle,
             "environment": session.environment,
-            "sample": _sample_from_env(obs, info, action=None),
+            "sample": init_sample,
         }
+
+    def inject_sensor_fault(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Inject a live sensor/navigation fault (`gps_blackout`, `imu_spike`, or `restore`)."""
+        session_id = str(payload.get("session_id", ""))
+        if not session_id:
+            raise ValueError("session_id is required")
+        fault = str(payload.get("fault", "")).lower()
+        if fault not in SUPPORTED_SENSOR_FAULTS:
+            raise ValueError(f"fault must be one of {SUPPORTED_SENSOR_FAULTS}")
+
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None:
+                raise KeyError(f"unknown session_id: {session_id}")
+            self._sessions.move_to_end(session_id)
+
+        with session.lock:
+            raw_env = getattr(session.env, "unwrapped", session.env)
+            applied: dict[str, Any] = {"fault": fault}
+            if hasattr(raw_env, "inject_sensor_fault"):
+                res = raw_env.inject_sensor_fault(fault)
+                if isinstance(res, dict):
+                    applied.update(res)
+                else:
+                    applied["result"] = res
+            else:
+                applied["detail"] = "sensor_fault_not_supported_by_env"
+            return {
+                "ok": True,
+                "session_id": session_id,
+                "fault": fault,
+                "applied": applied,
+                "physics": dict(session.last_info.get("physics", {})),
+            }
+
+    def get_session_recording(self, session_id: str) -> dict[str, Any]:
+        """Build a Telemetry v2 recording dict from an active session's sample history."""
+        if not session_id:
+            raise ValueError("session_id is required")
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None:
+                raise KeyError(f"unknown session_id: {session_id}")
+            self._sessions.move_to_end(session_id)
+
+        with session.lock:
+            return build_recording_v2(
+                samples=list(session.samples),
+                vehicle=dict(session.vehicle),
+                environment=dict(session.environment),
+            )
+
+    def run_monte_carlo_request(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Execute a Monte Carlo dispersion batch using resolved RL checkpoint if needed."""
+        req = dict(payload)
+        policy = str(req.get("policy", "rl")).lower()
+        if policy == "rl" and not req.get("checkpoint_path"):
+            rl_pol = self._resolve_rl_policy(None)
+            if rl_pol is not None:
+                req["checkpoint_path"] = str(rl_pol.run_dir)
+        return run_monte_carlo(req)
 
     def inject_fault(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Inject a live mid-flight fault (`engine_out` or `gust_impulse`) into a session."""
@@ -935,7 +1084,10 @@ class SimSessionManager:
                     session.outcome = str(
                         info.get("outcome") or ("timeout" if truncated else "crashed")
                     )
-                samples.append(_sample_from_env(obs, info, action=action))
+                sample = _sample_from_env(obs, info, action=action)
+                samples.append(sample)
+                if len(session.samples) < MAX_SESSION_HISTORY:
+                    session.samples.append(sample)
 
             return {
                 "samples": samples,
@@ -1078,6 +1230,10 @@ class SimSessionManager:
             seed_int=seed_int,
             ckpt_path=ckpt_path,
         )
+        prop_type = str(payload.get("propellant_type", "kerolox")).lower()
+        recording["vehicle"].setdefault("propellant_type", prop_type)
+        if "use_ekf" in payload:
+            recording["environment"].setdefault("use_ekf", bool(payload["use_ekf"]))
         return recording
 
     def arena_compare(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1360,6 +1516,8 @@ class ApogeeStudioServer(ThreadingHTTPServer):
         )
         self.app_roots: dict[str, Path] = {
             "apogee": self.repo_root / "apps" / "apogee" / "dist",
+            "vehicle-lab": self.repo_root / "apps" / "vehicle-lab" / "dist",
+            "flight-forensics": self.repo_root / "apps" / "flight-forensics" / "dist",
             "fleet-arena": self.repo_root / "apps" / "fleet-arena" / "dist",
             "mission-planner": self.repo_root / "apps" / "mission-planner" / "dist",
             "wind-tunnel": self.repo_root / "apps" / "wind-tunnel" / "dist",
@@ -1439,6 +1597,8 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
                     f"<p>Static build not found at <code>{root}</code>. Run the app build script or use the live API at <code>/api/health</code>.</p>"
                     "<ul>"
                     "<li><a style='color:#38bdf8' href='/apogee/'>APOGEE Simulator (/apogee/)</a></li>"
+                    "<li><a style='color:#38bdf8' href='/vehicle-lab/'>Vehicle Lab CAD (/vehicle-lab/)</a></li>"
+                    "<li><a style='color:#38bdf8' href='/flight-forensics/'>Flight Forensics (/flight-forensics/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/fleet-arena/'>Fleet Arena (/fleet-arena/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/mission-planner/'>Mission Planner (/mission-planner/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/wind-tunnel/'>Wind Tunnel Lab (/wind-tunnel/)</a></li>"
@@ -1500,7 +1660,11 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
                 {
                     "planets": list_planet_presets(),
                     "materials": list_hull_presets(),
+                    "propellants": list_propellant_specs(),
+                    "engine_clusters": list_engine_cluster_presets(),
+                    "vehicle_presets": list_vehicle_presets(),
                     "policies": list(SUPPORTED_POLICIES),
+                    "sensor_faults": list(SUPPORTED_SENSOR_FAULTS),
                     "scenarios": list_scenarios(),
                     "checkpoints": list_realistic_checkpoints(
                         self.server.runs_dir,
@@ -1584,6 +1748,9 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
             elif path == "/api/sim/fault":
                 result = self.server.sessions.inject_fault(payload)
                 self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/sim/sensor_fault":
+                result = self.server.sessions.inject_sensor_fault(payload)
+                self._send_json(HTTPStatus.OK, result)
             elif path == "/api/sim/rollout":
                 result = self.server.sessions.rollout(payload)
                 self._send_json(HTTPStatus.OK, result)
@@ -1595,6 +1762,24 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, result)
             elif path == "/api/arena/compare":
                 result = self.server.sessions.arena_compare(payload)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/vehicle/design":
+                result = compute_vehicle_design(payload)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/forensics/analyze":
+                include_csv = bool(payload.get("include_csv", False))
+                if "session_id" in payload and "samples" not in payload:
+                    rec = self.server.sessions.get_session_recording(
+                        str(payload["session_id"])
+                    )
+                elif isinstance(payload.get("recording"), dict):
+                    rec = payload["recording"]
+                else:
+                    rec = payload
+                result = compute_flight_forensics(rec, include_csv=include_csv)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/montecarlo/run":
+                result = self.server.sessions.run_monte_carlo_request(payload)
                 self._send_json(HTTPStatus.OK, result)
             elif path == "/api/train/start":
                 result = self.server.trainer.start_job(payload)

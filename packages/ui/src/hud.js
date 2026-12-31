@@ -140,12 +140,12 @@ export function renderDonutChart(svgEl, segments = [], {
   centerSub = ''
 } = {}) {
   if (!svgEl) return;
-  const w = 220;
+  const w = 264;
   const h = 156;
-  const cx = 74;
+  const cx = 64;
   const cy = 78;
-  const r = 52;
-  const strokeW = 19;
+  const r = 46;
+  const strokeW = 17;
   const circ = 2 * Math.PI * r;
   const valid = segments.filter(s => (Number(s.value) || 0) > 0);
   const total = valid.reduce((acc, s) => acc + Number(s.value), 0) || 1;
@@ -160,12 +160,12 @@ export function renderDonutChart(svgEl, segments = [], {
   }).join('');
 
   const legend = valid.slice(0, 7).map((s, idx) => {
-    const y = 20 + idx * 19;
+    const y = 20 + idx * 20;
     const pct = ((Number(s.value) / total) * 100).toFixed(0);
-    return `<g transform="translate(142,${y})">
+    return `<g transform="translate(128,${y})">
       <rect x="0" y="-7" width="8" height="8" rx="2" fill="${s.color || '#3fd8f4'}"/>
       <text x="12" y="0" fill="#bfd0de" font-size="9.5" font-family="monospace">${s.label}</text>
-      <text x="74" y="0" text-anchor="end" fill="#eef5fa" font-size="9.5" font-family="monospace">${pct}%</text>
+      <text x="130" y="0" text-anchor="end" fill="#eef5fa" font-size="9.5" font-family="monospace">${pct}%</text>
     </g>`;
   }).join('');
 
@@ -173,8 +173,8 @@ export function renderDonutChart(svgEl, segments = [], {
   svgEl.innerHTML = `
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#132232" stroke-width="${strokeW}"/>
     ${arcs}
-    <text x="${cx}" y="${cy - 2}" text-anchor="middle" fill="#eef5fa" font-size="13.5" font-weight="700" font-family="monospace">${centerLabel}</text>
-    <text x="${cx}" y="${cy + 13}" text-anchor="middle" fill="#8ea6b8" font-size="9" font-family="monospace">${centerSub}</text>
+    <text x="${cx}" y="${cy - 2}" text-anchor="middle" fill="#eef5fa" font-size="13" font-weight="700" font-family="monospace">${centerLabel}</text>
+    <text x="${cx}" y="${cy + 13}" text-anchor="middle" fill="#8ea6b8" font-size="8.5" font-family="monospace">${centerSub}</text>
     ${legend}
   `;
 }

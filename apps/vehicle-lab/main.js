@@ -304,6 +304,30 @@ async function boot() {
     el.hudSf.textContent = `${sf.toFixed(2)}×`;
   }
 
+  function frameVehicleCamera(hullLengthM, footClearanceY, standBoost, isStaticFire) {
+    const noseTopY = standBoost + footClearanceY + hullLengthM * 0.5 + 1.8;
+    const plumeBottomY = isStaticFire ? 0.0 : standBoost;
+    const totalSpanY = Math.max(10, noseTopY - plumeBottomY);
+    const centerY = (noseTopY + plumeBottomY) * 0.5;
+    const fovRad = THREE.MathUtils.degToRad(camera.fov);
+    const fitDist = (totalSpanY * 0.58) / Math.tan(fovRad * 0.5);
+    const camDist = Math.max(21, fitDist * 1.18);
+
+    // Keep user's horizontal orbit angle while smoothly framing full vehicle + static fire plume
+    const curOff = camera.position.clone().sub(controls.target);
+    const horizLen = Math.hypot(curOff.x, curOff.z);
+    const dirX = horizLen > 0.1 ? curOff.x / horizLen : 0.65;
+    const dirZ = horizLen > 0.1 ? curOff.z / horizLen : 0.76;
+
+    controls.target.set(0, centerY, 0);
+    camera.position.set(
+      dirX * camDist * 0.92,
+      centerY + camDist * (isStaticFire ? 0.16 : 0.24),
+      dirZ * camDist * 0.92,
+    );
+    controls.update();
+  }
+
   async function refreshVehicle() {
     syncOutputs();
     const params = readParams();
@@ -329,12 +353,12 @@ async function boot() {
       timeOfDay: staticFire ? 'night' : 'golden',
     });
 
-    // Place booster nicely on static test stand (elevated slightly during static fire so plume is clearly visible!)
+    // Place booster on static test stand (elevated higher during static fire so full Mach diamond plume is framed!)
     const footClearanceY = Math.abs(rocket.spec.foot_z_m);
-    const standBoost = staticFire ? 4.8 : 0.45;
+    const standBoost = staticFire ? Math.max(8.5, params.hull_length_m * 0.44) : 0.45;
     rocket.root.position.set(0, footClearanceY + standBoost, 0);
     testStand.scale.set(Math.max(1, params.leg_span_m / 2.4), 1, Math.max(1, params.leg_span_m / 2.4));
-    controls.target.set(0, footClearanceY + standBoost * 0.7, 0);
+    frameVehicleCamera(params.hull_length_m, footClearanceY, standBoost, staticFire);
 
     // Update Static Fire banner styling
     el.btnStaticFire.classList.toggle('active', staticFire);

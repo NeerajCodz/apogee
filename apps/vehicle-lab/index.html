@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · Parametric 3D Vehicle Lab &amp; Structural Architect</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#3fd8f4" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">PARAMETRIC 3D VEHICLE LAB</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Sim</a>
+      <a class="nav-pill active" data-app="vehicle-lab" href="/vehicle-lab/">Vehicle Lab</a>
+      <a class="nav-pill" data-app="flight-forensics" href="/flight-forensics/">Forensics</a>
+      <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Mission Planner</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <span id="backend-badge" class="status-pill offline">
+        <span class="dot"></span>
+        <span id="backend-label">Analytical CAD Solver</span>
+      </span>
+      <button id="btn-test-fly-top" class="btn-primary">Test Fly in APOGEE Simulator →</button>
+    </div>
+  </header>
+
+  <main class="cad-grid">
+    <!-- Left Column: Parametric CAD Controls -->
+    <aside class="panel panel-left" aria-label="Parametric Vehicle Architect">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>VEHICLE TEMPLATES</h2>
+          <span id="preset-chip" class="mono-dim">MK-II</span>
+        </div>
+        <div class="preset-grid">
+          <button class="preset-btn active" data-preset="mk2">APOGEE Mk-II</button>
+          <button class="preset-btn" data-preset="octaweb">Heavy Octaweb</button>
+          <button class="preset-btn" data-preset="starship">Starship Methalox</button>
+          <button class="preset-btn" data-preset="lunar">Lunar Hopper</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>AIRFRAME GEOMETRY</h2>
+          <span id="slenderness-chip" class="mono-dim">L/D 10.0</span>
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-length">Hull Length</label><output id="val-length">12.0 m</output></div>
+          <input id="sl-length" type="range" min="6" max="24" step="0.5" value="12">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-radius">Hull Radius</label><output id="val-radius">0.60 m</output></div>
+          <input id="sl-radius" type="range" min="0.3" max="1.4" step="0.05" value="0.6">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-wall">Wall Thickness</label><output id="val-wall">5.5 mm</output></div>
+          <input id="sl-wall" type="range" min="2" max="12" step="0.5" value="5.5">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-legspan">Landing Leg Span</label><output id="val-legspan">2.4 m</output></div>
+          <input id="sl-legspan" type="range" min="1.5" max="5.0" step="0.1" value="2.4">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-gridfin">Grid Fin Area</label><output id="val-gridfin">0.85 m²</output></div>
+          <input id="sl-gridfin" type="range" min="0.3" max="2.0" step="0.05" value="0.85">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MATERIALS &amp; PROPULSION</h2>
+        </div>
+        <div class="field">
+          <label for="sel-material">Hull Structural Material</label>
+          <select id="sel-material">
+            <option value="al_li_2195" selected>Al-Li 2195 Alloy (2710 kg/m³)</option>
+            <option value="steel_304l">Stainless 304L (8000 kg/m³)</option>
+            <option value="carbon_composite">Carbon Composite (1600 kg/m³)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="sel-propellant">Propellant Chemistry</label>
+          <select id="sel-propellant">
+            <option value="kerolox" selected>LOX / RP-1 (Kerolox · Amber Plume)</option>
+            <option value="methalox">LOX / CH4 (Methalox · Raptor Blue-Violet)</option>
+          </select>
+        </div>
+        <div class="two-col">
+          <div class="field">
+            <label for="sel-cluster">Engine Cluster</label>
+            <select id="sel-cluster">
+              <option value="1" selected>1 Engine</option>
+              <option value="3">3 Cluster</option>
+              <option value="9">9 Octaweb</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sel-planet">Target Planet</label>
+            <select id="sel-planet">
+              <option value="earth" selected>Earth (9.81)</option>
+              <option value="mars">Mars (3.72)</option>
+              <option value="moon">Moon (1.63)</option>
+            </select>
+          </div>
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-expansion">Nozzle Expansion Ratio (ε)</label><output id="val-expansion">16 : 1</output></div>
+          <input id="sl-expansion" type="range" min="8" max="40" step="1" value="16">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-fill">Propellant Fill</label><output id="val-fill">72%</output></div>
+          <input id="sl-fill" type="range" min="10" max="100" step="2" value="72">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>STUDIO TEST RIG</h2>
+        </div>
+        <div class="toggle-grid">
+          <button id="btn-static-fire" class="btn-fire">Static Fire Test: OFF</button>
+          <button id="btn-cutaway" class="btn-secondary">X-Ray Tanks: OFF</button>
+          <button id="btn-comcop" class="btn-secondary active">CoM / CoP: ON</button>
+          <button id="btn-turntable" class="btn-secondary active">Turntable: ON</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: 3D CAD Studio Viewport -->
+    <section class="viewport-col" aria-label="3D Rocket CAD Viewport">
+      <div class="viewport-stage">
+        <div id="viewport" role="img" aria-label="Live Parametric 3D Rocket CAD Model"></div>
+
+        <div class="hud-top-left">
+          <div class="hud-card">
+            <div class="hud-eyebrow">PARAMETRIC BOOSTER CAD</div>
+            <div id="hud-name" class="hud-big">APOGEE Mk-II</div>
+            <div class="hud-meta">
+              <span id="hud-dims">12.0m × 1.20m Ø</span>
+              <span>·</span>
+              <span id="hud-chem">LOX/RP-1</span>
+              <span>·</span>
+              <span id="hud-engines">1× ENGINE</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="pfd-pill"><span class="k">TSIOLKOVSKY Δv</span><strong id="hud-dv">— m/s</strong></div>
+          <div class="pfd-pill"><span class="k">TWR (WET)</span><strong id="hud-twr">—</strong></div>
+          <div class="pfd-pill"><span class="k">SAFETY FACTOR</span><strong id="hud-sf">—×</strong></div>
+        </div>
+
+        <div id="static-fire-banner" class="fire-banner" hidden>
+          ● STATIC FIRE HOT-TEST ACTIVE · <span id="fire-chem-label">KEROLOX AMBER PLUME</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Structural & Mass Engineering Sheet -->
+    <aside class="panel panel-right" aria-label="Engineering Specification Sheet">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MASS BREAKDOWN</h2>
+          <span id="mass-ratio-chip" class="mono-dim">PMF 0%</span>
+        </div>
+        <div class="chart-card">
+          <svg id="svg-mass-donut" class="donut-svg" viewBox="0 0 220 156" role="img" aria-label="Vehicle component mass breakdown donut chart"></svg>
+        </div>
+        <div class="telem-grid">
+          <div class="telem-cell"><span>DRY MASS</span><b id="val-dry">— kg</b></div>
+          <div class="telem-cell"><span>WET MASS</span><b id="val-wet">— kg</b></div>
+          <div class="telem-cell"><span>PROPELLANT</span><b id="val-prop">— kg</b></div>
+          <div class="telem-cell"><span>MAX THRUST</span><b id="val-thrust">— kN</b></div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>PROPULSION &amp; TWR ENVELOPE</h2>
+          <span id="twr-status" class="chip ok">NOMINAL</span>
+        </div>
+        <div class="gauge-row">
+          <div class="gauge-top"><span>TWR WET (LIFTOFF / LANDING)</span><b id="val-twr-wet">—</b></div>
+          <div class="bar-track"><div id="bar-twr-wet" class="bar-fill cyan" style="width:50%"></div></div>
+        </div>
+        <div class="gauge-row">
+          <div class="gauge-top"><span>TWR DRY (TERMINAL BURN)</span><b id="val-twr-dry">—</b></div>
+          <div class="bar-track"><div id="bar-twr-dry" class="bar-fill amber" style="width:70%"></div></div>
+        </div>
+        <div class="telem-grid">
+          <div class="telem-cell"><span>Δv CAPABILITY</span><b id="val-dv">— m/s</b></div>
+          <div class="telem-cell"><span>ISP (SL / VAC)</span><b id="val-isp">— s</b></div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>STABILITY &amp; STRUCTURES</h2>
+          <span id="stab-status" class="chip ok">STABLE</span>
+        </div>
+        <div class="telem-grid">
+          <div class="telem-cell"><span>MARGIN (WET)</span><b id="val-margin-wet">— m</b></div>
+          <div class="telem-cell"><span>MARGIN (DRY)</span><b id="val-margin-dry">— m</b></div>
+          <div class="telem-cell"><span>CoM (WET / DRY)</span><b id="val-com">—</b></div>
+          <div class="telem-cell"><span>SAFETY FACTOR</span><b id="val-sf">—</b></div>
+        </div>
+        <div class="inertia-card">
+          <span class="inertia-label">INERTIA TENSOR DIAG [Ixx, Iyy, Izz]</span>
+          <b id="val-inertia" class="mono-val">—</b>
+        </div>
+      </div>
+
+      <div class="panel-section action-section">
+        <button id="btn-test-fly" class="btn-primary full-w">Test Fly in APOGEE Simulator →</button>
+        <button id="btn-export-spec" class="btn-secondary full-w">Export Vehicle Spec JSON</button>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · Flight Forensics, Black-Box FDR &amp; Monte Carlo CEP Analyzer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#9b8aff" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">FLIGHT FORENSICS &amp; MONTE CARLO CEP</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE Sim</a>
+      <a class="nav-pill" data-app="vehicle-lab" href="/vehicle-lab/">Vehicle Lab</a>
+      <a class="nav-pill active" data-app="flight-forensics" href="/flight-forensics/">Forensics</a>
+      <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Mission Planner</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <div class="tab-switch" role="tablist" aria-label="Forensics Workstation Tabs">
+        <button id="tab-fdr" class="tab-btn active" role="tab" aria-selected="true">Black-Box FDR</button>
+        <button id="tab-mc" class="tab-btn" role="tab" aria-selected="false">Monte Carlo CEP</button>
+      </div>
+      <span id="backend-badge" class="status-pill offline">
+        <span class="dot"></span>
+        <span id="backend-label">Client Forensics Engine</span>
+      </span>
+    </div>
+  </header>
+
+  <main class="forensics-grid">
+    <!-- Left Column: Controls for Active Tab -->
+    <aside class="panel panel-left">
+      <!-- TAB 1 CONTROLS: FLIGHT FORENSICS & FDR -->
+      <div id="ctrl-panel-fdr" class="tab-panel">
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>FLIGHT RECORDING SOURCE</h2>
+            <span id="fdr-sample-count" class="mono-dim">0 pts</span>
+          </div>
+          <div class="field">
+            <label for="fdr-scenario">Generate Fresh Flight</label>
+            <select id="fdr-scenario">
+              <option value="ekf_nominal" selected>Nominal EKF Sensor-Fusion Descent</option>
+              <option value="gps_blackout">EKF GPS Blackout Dead-Reckoning</option>
+              <option value="engine_out">3-Engine Mid-Flight Engine-Out</option>
+              <option value="droneship">ASDS Offshore Droneship Swell</option>
+              <option value="crosswind">High Crosswind Gusts (Methalox)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="fdr-policy">Flight Controller</label>
+            <select id="fdr-policy">
+              <option value="gfold" selected>G-FOLD Optimal</option>
+              <option value="mpc">Adaptive MPC</option>
+              <option value="rl">Trained RL Policy</option>
+              <option value="autopilot">Physics Autopilot</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button id="btn-run-fdr" class="btn-primary">Run &amp; Audit Flight</button>
+            <button id="btn-import-json" class="btn-secondary">Load JSON</button>
+            <input id="file-json" type="file" accept=".json,application/json" hidden>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>MISSION GRADE &amp; SCORE</h2>
+            <span id="fdr-outcome-pill" class="chip ok">LANDED</span>
+          </div>
+          <div class="grade-hero">
+            <div id="grade-badge" class="grade-badge grade-a">A+</div>
+            <div class="grade-meta">
+              <div class="grade-score"><b id="grade-score-val">96</b><span>/ 100</span></div>
+              <div id="grade-sub" class="mono-dim">Duration 0.0 s · Nominal</div>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:8px">
+            <button id="btn-export-csv" class="btn-secondary">Export CSV</button>
+            <button id="btn-export-json" class="btn-secondary">Export Report</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>DELTA-V LOSS WATERFALL</h2>
+            <span id="dv-total-chip" class="mono-dim">0 m/s</span>
+          </div>
+          <div class="chart-card">
+            <svg id="svg-dv-waterfall" class="waterfall-svg" viewBox="0 0 360 158" role="img" aria-label="Rocket equation Delta-V loss waterfall chart"></svg>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>MASS &amp; ENVELOPE AUDIT</h2>
+            <span id="mass-ok-chip" class="chip ok">CONSERVED</span>
+          </div>
+          <div class="audit-grid">
+            <div class="audit-cell"><span>MASS BURNED</span><b id="au-mass">—</b></div>
+            <div class="audit-cell"><span>DISCREPANCY</span><b id="au-disc">—</b></div>
+            <div class="audit-cell"><span>PEAK G / MAX-Q</span><b id="au-gq">—</b></div>
+            <div class="audit-cell"><span>NOZZLE / HULL</span><b id="au-temp">—</b></div>
+            <div class="audit-cell"><span>STRESS / SLOSH</span><b id="au-stress">—</b></div>
+            <div class="audit-cell"><span>TD ERR / SPD</span><b id="au-td">—</b></div>
+            <div class="audit-cell"><span>EKF POS RMSE</span><b id="au-ekf-pos">—</b></div>
+            <div class="audit-cell"><span>GPS BLACKOUT</span><b id="au-gps-out">—</b></div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>AUTOMATED ANOMALY TIMELINE</h2>
+            <span id="anom-count" class="mono-dim">0 FLAGS</span>
+          </div>
+          <div id="anomaly-list" class="anomaly-list"></div>
+        </div>
+      </div>
+
+      <!-- TAB 2 CONTROLS: MONTE CARLO DISPERSION LAB -->
+      <div id="ctrl-panel-mc" class="tab-panel" hidden>
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>MONTE CARLO DISPERSION LAB</h2>
+            <span id="mc-status-chip" class="chip ok">READY</span>
+          </div>
+          <div class="field">
+            <label for="mc-policy">Guidance Policy</label>
+            <select id="mc-policy">
+              <option value="rl">Trained RL Policy (PPO)</option>
+              <option value="gfold" selected>G-FOLD Optimal</option>
+              <option value="mpc">Adaptive MPC</option>
+              <option value="autopilot">Physics Autopilot</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="mc-scenario">Dispersion Scenario</label>
+            <select id="mc-scenario">
+              <option value="windy_earth" selected>Windy Earth Descent</option>
+              <option value="droneship">Offshore Droneship (ASDS)</option>
+              <option value="engine_out">Mid-Flight Engine-Out</option>
+              <option value="ekf_noisy">EKF Noisy + GPS Dropout</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Trial Count (N)</label>
+            <div class="segmented-3" role="group" aria-label="Monte Carlo trial count">
+              <button class="seg-btn active" data-trials="12">12 Trials</button>
+              <button class="seg-btn" data-trials="20">20 Trials</button>
+              <button class="seg-btn" data-trials="40">40 Trials</button>
+            </div>
+          </div>
+          <button id="btn-run-mc" class="btn-primary full-w">Run Monte Carlo Sweep</button>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>CEP &amp; DISPERSION METRICS</h2>
+            <span id="mc-rate-chip" class="chip ok">—% LANDED</span>
+          </div>
+          <div class="audit-grid">
+            <div class="audit-cell"><span>CEP 50%</span><b id="mc-cep50">— m</b></div>
+            <div class="audit-cell"><span>CEP 90%</span><b id="mc-cep90">— m</b></div>
+            <div class="audit-cell"><span>95% SEMI-MAJOR</span><b id="mc-ell-a">— m</b></div>
+            <div class="audit-cell"><span>95% SEMI-MINOR</span><b id="mc-ell-b">— m</b></div>
+            <div class="audit-cell"><span>FUEL P10 / P50</span><b id="mc-fuel-p">—</b></div>
+            <div class="audit-cell"><span>TD Vz MEAN/P90</span><b id="mc-vz-p">—</b></div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>FAILURE ROOT-CAUSE TAXONOMY</h2>
+          </div>
+          <table class="data-table">
+            <thead><tr><th>Root Cause</th><th>Count</th><th>Share</th></tr></thead>
+            <tbody id="mc-failure-body"><tr><td colspan="3" class="muted">Run a sweep to inspect failures</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>TRIALS (CLICK FOR 3D PREVIEW)</h2>
+          </div>
+          <div class="trial-scroll">
+            <table class="data-table clickable">
+              <thead><tr><th>#</th><th>Outcome</th><th>Err</th><th>Fuel</th><th>Vz</th></tr></thead>
+              <tbody id="mc-trials-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: Synchronized 3D Replay Viewport -->
+    <section class="viewport-col" aria-label="3D Synced Forensics Viewport">
+      <div class="viewport-stage">
+        <div id="viewport" role="img" aria-label="3D Synced Flight Replay and Trial Preview Viewport"></div>
+
+        <div class="hud-top-left">
+          <div class="hud-card">
+            <div id="vp-eyebrow" class="hud-eyebrow">BLACK-BOX 3D REPLAY</div>
+            <div id="vp-title" class="hud-big">T+ 00.00 s</div>
+            <div class="hud-meta">
+              <span id="vp-sub1">ALT 0.0 m</span>
+              <span>·</span>
+              <span id="vp-sub2">EKF ERR 0.00 m</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <button id="btn-vp-play" class="btn-primary">Pause</button>
+          <button id="btn-vp-ekf" class="btn-secondary active">EKF 3σ: ON</button>
+        </div>
+      </div>
+
+      <div class="scrubber-dock">
+        <div class="scrubber-meta">
+          <span id="scrub-label" class="mono-dim">Synchronized Black-Box Timeline</span>
+          <span id="scrub-time" class="mono-dim">0.00 s / 0.00 s</span>
+        </div>
+        <input id="scrubber" type="range" min="0" max="1000" value="0" aria-label="Forensics timeline scrubber">
+      </div>
+    </section>
+
+    <!-- Right Column: 4-Channel FDR Strip Charts (Tab 1) OR Monte Carlo Bullseye & Histograms (Tab 2) -->
+    <aside class="panel panel-right">
+      <!-- TAB 1 RIGHT: 4-CHANNEL BLACK-BOX FDR STRIP CHARTS -->
+      <div id="viz-panel-fdr" class="tab-panel">
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>4-CHANNEL BLACK-BOX FDR STRIP CHARTS</h2>
+            <span class="mono-dim">SYNCED CURSOR</span>
+          </div>
+
+          <div class="strip-card">
+            <div class="strip-title">CH-1 · ALTITUDE (m) &amp; VERTICAL VELOCITY Vz (m/s)</div>
+            <svg id="strip-ch1" class="strip-svg" viewBox="0 0 380 92"></svg>
+          </div>
+          <div class="strip-card">
+            <div class="strip-title">CH-2 · TILT ANGLE (°) &amp; TVC GIMBAL (°)</div>
+            <svg id="strip-ch2" class="strip-svg" viewBox="0 0 380 92"></svg>
+          </div>
+          <div class="strip-card">
+            <div class="strip-title">CH-3 · THRUST (kN) &amp; PROPELLANT (%)</div>
+            <svg id="strip-ch3" class="strip-svg" viewBox="0 0 380 92"></svg>
+          </div>
+          <div class="strip-card">
+            <div class="strip-title">CH-4 · EKF POS ERROR (m) &amp; STRUCTURAL G-LOAD (g)</div>
+            <svg id="strip-ch4" class="strip-svg" viewBox="0 0 380 92"></svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2 RIGHT: MONTE CARLO PAD BULLSEYE & HISTOGRAMS -->
+      <div id="viz-panel-mc" class="tab-panel" hidden>
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>PAD BULLSEYE · CEP50 / CEP90 / 95% ELLIPSE</h2>
+            <span id="mc-sel-trial" class="mono-dim">CLICK DOT</span>
+          </div>
+          <div class="bullseye-wrap">
+            <svg id="svg-mc-bullseye" class="bullseye-svg" viewBox="0 0 280 280" role="img" aria-label="Monte Carlo pad dispersion bullseye with CEP50, CEP90, and 95% confidence ellipse"></svg>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>REMAINING FUEL DISTRIBUTION (%)</h2>
+          </div>
+          <div class="chart-card">
+            <svg id="svg-hist-fuel" class="hist-svg" viewBox="0 0 340 104"></svg>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>TOUCHDOWN VELOCITY DISTRIBUTION (m/s)</h2>
+          </div>
+          <div class="chart-card">
+            <svg id="svg-hist-vz" class="hist-svg" viewBox="0 0 340 104"></svg>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

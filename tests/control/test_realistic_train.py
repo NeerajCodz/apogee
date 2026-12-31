@@ -151,7 +151,12 @@ def test_bundled_rl_checkpoint_loads_and_lands_live_mujoco():
     assert policy._autopilot is None
 
     bench = json.loads((ckpt_dir / "benchmark.json").read_text(encoding="utf-8"))
-    assert bench["results"]["rl"]["landing_rate"] >= 0.85
+    assert bench["results"]["rl"]["landing_rate"] >= 0.90
+    if "scenarios" in bench and "hard_windy_6000" in bench["scenarios"]:
+        assert (
+            bench["scenarios"]["hard_windy_6000"]["results"]["rl"]["landing_rate"]
+            >= 0.90
+        )
 
     report = evaluate_policy_on_env(
         lambda: gym.make(REALISTIC_ENV_ID, max_seconds=45.0),

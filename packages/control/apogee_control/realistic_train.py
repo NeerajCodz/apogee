@@ -104,6 +104,8 @@ class RealisticTrainConfig:
     ent_coef: float = 0.002
     curriculum: bool = True
     domain_randomization: bool = True
+    obs_noise_scale: float = 0.0
+    droneship_prob: float = 0.0
     planet: str = "earth"
     gravity_mps2: float | None = None
     material_preset: str = "al_li_2195"
@@ -153,6 +155,8 @@ class RealisticTrainConfig:
             "bc_epochs": int(tr.get("bc_epochs", 10)),
             "curriculum": bool(tr.get("curriculum", True)),
             "domain_randomization": bool(tr.get("domain_randomization", True)),
+            "obs_noise_scale": float(tr.get("obs_noise_scale", 0.0)),
+            "droneship_prob": float(tr.get("droneship_prob", 0.0)),
             "planet": str(env_d.get("planet", "earth")),
             "gravity_mps2": env_d.get("gravity_mps2"),
             "material_preset": str(env_d.get("material_preset", "al_li_2195")),
@@ -186,6 +190,8 @@ class DomainRandomizationWrapper(gym.Wrapper):
         base_turbulence: float = 0.25,
         curriculum: bool = True,
         domain_randomization: bool = True,
+        obs_noise_scale: float = 0.0,
+        droneship_prob: float = 0.0,
         total_timesteps: int = 40_000,
         seed: int = 42,
     ) -> None:
@@ -197,9 +203,31 @@ class DomainRandomizationWrapper(gym.Wrapper):
         self.base_turbulence = max(0.0, float(base_turbulence))
         self.curriculum = bool(curriculum)
         self.domain_randomization = bool(domain_randomization)
+        self.obs_noise_scale = max(0.0, float(obs_noise_scale))
+        self.droneship_prob = min(1.0, max(0.0, float(droneship_prob)))
         self.total_timesteps = max(1, int(total_timesteps))
         self._rng = np.random.default_rng(seed)
         self._steps = 0
+        self._episode_noise_active = False
+        self.last_clean_obs: np.ndarray | None = None
+
+    def _apply_obs_jitter(self, obs: np.ndarray) -> np.ndarray:
+        if self.obs_noise_scale <= 0.0 or not self._episode_noise_active:
+            return obs
+        arr = np.asarray(obs, dtype=np.float32).copy()
+        s = self.obs_noise_scale
+        arr[0:3] += self._rng.normal(0.0, 0.12 * s, size=3).astype(np.float32)
+        arr[3:6] += self._rng.normal(0.0, 0.08 * s, size=3).astype(np.float32)
+        q = arr[6:10].astype(np.float64) + self._rng.normal(0.0, 0.008 * s, size=4)
+        qn = float(np.linalg.norm(q))
+        if qn > 1e-8:
+            arr[6:10] = (q / qn).astype(np.float32)
+        arr[10:13] += self._rng.normal(0.0, 0.015 * s, size=3).astype(np.float32)
+        arr[15:18] += self._rng.normal(0.0, 0.35 * s, size=3).astype(np.float32)
+        arr[21] = np.float32(
+            max(0.0, float(arr[21]) + float(self._rng.normal(0.0, 0.10 * s)))
+        )
+        return arr
 
     def _difficulty(self) -> float:
         if not self.curriculum:
@@ -238,7 +266,7 @@ class DomainRandomizationWrapper(gym.Wrapper):
             opts = {
                 "planet": self.planet,
                 "material_preset": self.material_preset,
-                "propellant_fraction": float(self._rng.uniform(0.65, 0.95)),
+                "propellant_fraction": float(self._rng.uniform(0.60, 0.95)),
                 "mean_wind_mps": wind_vec,
                 "turbulence_intensity": turb,
                 "position": [
@@ -257,19 +285,31 @@ class DomainRandomizationWrapper(gym.Wrapper):
                     float(self._rng.uniform(-0.3, 0.3)),
                 ],
             }
+            if (
+                self.droneship_prob > 0.0
+                and float(self._rng.random()) < self.droneship_prob
+            ):
+                opts["pad_mode"] = "droneship"
             if self.gravity_mps2 is not None:
                 opts["gravity_mps2"] = float(self.gravity_mps2)
+        self._episode_noise_active = (
+            self.obs_noise_scale > 0.0 and float(self._rng.random()) < 0.65
+        )
         try:
-            return self.env.reset(seed=seed, options=opts or None)
+            obs, info = self.env.reset(seed=seed, options=opts or None)
         except (TypeError, ValueError):
             # Fallback if custom test env uses minimal reset signature.
-            return self.env.reset(seed=seed)
+            obs, info = self.env.reset(seed=seed)
+        self.last_clean_obs = np.asarray(obs, dtype=np.float32)
+        return self._apply_obs_jitter(obs), info
 
     def step(
         self, action: np.ndarray
     ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         self._steps += 1
-        return self.env.step(action)
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        self.last_clean_obs = np.asarray(obs, dtype=np.float32)
+        return self._apply_obs_jitter(obs), reward, terminated, truncated, info
 
 
 class ResidualAutopilotWrapper(gym.Wrapper):
@@ -431,7 +471,9 @@ def _bc_warmstart(
         ep_act: list[np.ndarray] = []
         ep_rew: list[float] = []
         for _ in range(1200):
-            expert_act = expert(obs_raw, info=info)
+            clean_obs = getattr(raw_env, "last_clean_obs", None)
+            expert_obs = obs_raw if clean_obs is None else clean_obs
+            expert_act = expert(expert_obs, info=info)
             ep_obs.append(np.asarray(obs_raw, dtype=np.float32))
             ep_act.append(np.asarray(expert_act, dtype=np.float32))
             if not use_student:
@@ -674,6 +716,8 @@ def train_realistic(
             base_turbulence=cfg.turbulence,
             curriculum=cfg.curriculum,
             domain_randomization=cfg.domain_randomization,
+            obs_noise_scale=cfg.obs_noise_scale,
+            droneship_prob=cfg.droneship_prob,
             total_timesteps=cfg.total_timesteps,
             seed=cfg.seed,
         )

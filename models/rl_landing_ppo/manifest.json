@@ -1,23 +1,24 @@
 {
   "schema_version": 2,
   "run_id": "rl_landing_ppo",
-  "created_utc": "2026-12-30T18:26:42.244727+00:00",
+  "created_utc": "2026-12-31T06:05:41.085862+00:00",
   "environment": "Apogee/RealisticRocketLanding-v1",
   "algorithm": "ppo",
   "mode": "direct",
   "residual_scale": 0.3,
   "seed": 42,
-  "total_timesteps": 16384,
-  "target_timesteps": 16384,
-  "episodes": 25,
-  "mean_reward": 13.2336,
-  "landing_rate": 0.96,
+  "total_timesteps": 24576,
+  "target_timesteps": 24576,
+  "episodes": 9,
+  "mean_reward": 13.0098,
+  "landing_rate": 1.0,
   "bc_warmstart": {
-    "samples": 71037,
-    "final_mse": 0.002633,
-    "critic_mse": 0.012587,
-    "dagger_rounds": 2,
-    "expert_policy": "autopilot"
+    "samples": 85930,
+    "final_mse": 0.002282,
+    "dagger_rounds": 3,
+    "expert_policy": "autopilot+mpc",
+    "obs_noise_scale": 0.18,
+    "droneship_prob": 0.15
   },
   "sb3_version": "2.9.2",
   "obs_dim": 22,
@@ -25,15 +26,15 @@
   "files": {
     "model": {
       "name": "model.zip",
-      "sha256": "dbd353de027eff3c3a4df2cec5d0e672c0d09bf574301503a81771552f27947e"
+      "sha256": "1b43c63b74f2e6f933fce5ad1c9a7928e3c325df33779f3c9fb37be1e8c6bb17"
     },
     "vecnormalize": {
       "name": "vecnormalize.pkl",
-      "sha256": "a8e19c47131febeabf50ede3da26b5ebb63fc4b9f179f56fe378481bdb5078ae"
+      "sha256": "a98eb5d79fa2de9deaf7b75b99713068a3c9be4ac5a881acfae91e77c3dff9e1"
     },
     "config": {
       "name": "config.json",
-      "sha256": "9322af16670df0e49af441a37ff4ee2d21853127ed7482bacb4172734f6e281b"
+      "sha256": "ca9b15867cf6f90c4f99005032a6395840d930b2ffa1dd114b7ff3f20acd5fea"
     }
   }
 }

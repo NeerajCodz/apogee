@@ -1,6 +1,6 @@
 {
   "algorithm": "ppo",
-  "total_timesteps": 16384,
+  "total_timesteps": 24576,
   "seed": 42,
   "device": "cpu",
   "mode": "direct",
@@ -8,25 +8,27 @@
   "bc_warmstart_episodes": 55,
   "bc_epochs": 45,
   "bc_learning_rate": 0.003,
-  "dagger_rounds": 2,
+  "dagger_rounds": 3,
   "dagger_episodes_per_round": 20,
   "bc_init_log_std": -2.7,
   "expert_policy": "autopilot",
-  "ppo_clip_range": 0.12,
-  "ppo_target_kl": 0.015,
+  "ppo_clip_range": 0.1,
+  "ppo_target_kl": 0.012,
   "ent_coef": 0.0005,
   "curriculum": true,
   "domain_randomization": true,
   "planet": "earth",
   "gravity_mps2": null,
   "material_preset": "al_li_2195",
-  "wind_speed_mps": 7.5,
-  "turbulence": 1.5,
-  "learning_rate": 6e-05,
+  "wind_speed_mps": 8.0,
+  "turbulence": 0.45,
+  "learning_rate": 3e-05,
   "net_arch": [
     64,
     64
   ],
   "eval_episodes": 12,
-  "env_id": "Apogee/RealisticRocketLanding-v1"
+  "env_id": "Apogee/RealisticRocketLanding-v1",
+  "obs_noise_scale": 0.18,
+  "droneship_prob": 0.15
 }

@@ -1,6 +1,6 @@
 """Gymnasium environments."""
 
-from apogee_catch_tower import CatchTowerEnv
+from apogee_catch_tower import CatchTowerEnv, DualBoosterEnv
 from gymnasium.envs.registration import register
 
 from .realistic_rocket import RealisticRocketLandingEnv
@@ -15,4 +15,13 @@ register(
     id="Apogee/CatchTowerLanding-v1",
     entry_point="apogee_catch_tower:CatchTowerEnv",
 )
-__all__ = ["CatchTowerEnv", "RealisticRocketLandingEnv", "RocketLandingEnv"]
+register(
+    id="Apogee/DualBoosterLanding-v1",
+    entry_point="apogee_catch_tower:DualBoosterEnv",
+)
+__all__ = [
+    "CatchTowerEnv",
+    "DualBoosterEnv",
+    "RealisticRocketLandingEnv",
+    "RocketLandingEnv",
+]

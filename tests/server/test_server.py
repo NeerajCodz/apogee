@@ -65,6 +65,9 @@ def test_health_presets_and_cors(live_server):
     }
     assert set(presets["policies"]) == {
         "rl",
+        "rl_ppo",
+        "rl_sac",
+        "rl_td3",
         "gfold",
         "mpc",
         "autopilot",
@@ -411,6 +414,8 @@ def test_multi_app_static_routes_and_graceful_fallback(live_server):
     base_url, _ = live_server
     for route in (
         "/apogee/",
+        "/launch-tower/",
+        "/policy-xray/",
         "/vehicle-lab/",
         "/flight-forensics/",
         "/fleet-arena/",
@@ -599,3 +604,222 @@ def test_phase3_vehicle_design_forensics_montecarlo_and_ekf_sensor_faults(live_s
     assert len(mc["trials"]) == 3
     assert 0.0 <= mc["cep50_m"] <= mc["cep90_m"]
     assert mc["error_ellipse_95"]["confidence"] == 0.95
+
+
+def test_phase4_sse_stream_and_clean_disconnect(live_server):
+    base_url, _ = live_server
+    status, reset_res = _http_json(
+        base_url,
+        "/api/sim/reset",
+        method="POST",
+        payload={
+            "planet": "earth",
+            "material_preset": "al_li_2195",
+            "wind_speed_mps": 3.0,
+            "seed": 101,
+            "policy": "autopilot",
+        },
+    )
+    assert status == 200
+    sid = reset_res["session_id"]
+
+    # 1. Stream 5 frames cleanly at 60 Hz
+    url = f"{base_url}/api/sim/stream?session_id={sid}&hz=60&max_frames=5"
+    events: list[tuple[str, dict[str, Any]]] = []
+    with urllib.request.urlopen(url, timeout=15) as resp:
+        assert resp.status == 200
+        assert "text/event-stream" in resp.headers.get("Content-Type", "")
+        assert "no-cache" in resp.headers.get("Cache-Control", "")
+        assert resp.headers.get("Access-Control-Allow-Origin") == "*"
+        current_event = "message"
+        for raw_line in resp:
+            line = raw_line.decode("utf-8").strip()
+            if line.startswith("event:"):
+                current_event = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                events.append((current_event, json.loads(line.split(":", 1)[1])))
+    frame_events = [e for e in events if e[0] == "frame"]
+    assert len(frame_events) == 5
+    assert (
+        frame_events[-1][1]["sample"]["time_s"] > frame_events[0][1]["sample"]["time_s"]
+    )
+
+    # 2. Early client disconnect closes cleanly without breaking server
+    url2 = f"{base_url}/api/sim/stream?session_id={sid}&hz=30&max_frames=200"
+    resp2 = urllib.request.urlopen(url2, timeout=15)
+    try:
+        first_chunk = resp2.readline().decode("utf-8")
+        assert first_chunk.startswith("event:")
+    finally:
+        resp2.close()
+
+    # Server stays responsive after abrupt client disconnect
+    st_h, health = _http_json(base_url, "/api/health")
+    assert st_h == 200 and health["ok"] is True
+
+    # Unknown session returns 404
+    st_missing, _ = _http_json(base_url, "/api/sim/stream?session_id=nope&hz=20")
+    assert st_missing == 404
+
+
+def test_phase4_rl_zoo_xray_and_benchmark_endpoints(live_server):
+    base_url, _ = live_server
+
+    # 1. GET /api/zoo/benchmark
+    status, bench = _http_json(base_url, "/api/zoo/benchmark")
+    assert status == 200
+    assert bench["schema_version"] == 4
+    assert len(bench["checkpoints"]) == 3
+    assert set(bench["policies"]) == {
+        "rl_ppo",
+        "rl_sac",
+        "rl_td3",
+        "gfold",
+        "mpc",
+        "autopilot",
+    }
+
+    # 2. RL Zoo policies work in reset, step, rollout, arena, and montecarlo
+    for pol in ("rl_ppo", "rl_sac", "rl_td3"):
+        st, r = _http_json(
+            base_url,
+            "/api/sim/reset",
+            method="POST",
+            payload={"policy": pol, "seed": 42, "wind_speed_mps": 4.0},
+        )
+        assert st == 200
+        sid = r["session_id"]
+
+        st_step, s_res = _http_json(
+            base_url,
+            "/api/sim/step",
+            method="POST",
+            payload={"session_id": sid, "steps": 3, "policy": pol},
+        )
+        assert st_step == 200
+        assert len(s_res["samples"]) == 3
+
+        # POST /api/xray/inspect using active session_id
+        st_x, xray = _http_json(
+            base_url,
+            "/api/xray/inspect",
+            method="POST",
+            payload={"session_id": sid},
+        )
+        assert st_x == 200
+        assert xray["policy"] == pol
+        assert len(xray["jacobian"]) == 4
+        assert len(xray["jacobian"][0]) == 22
+        assert len(xray["channel_saliency"]) == 22
+        assert xray["layers"]["layer_0"]["size"] == 64
+        assert xray["layers"]["layer_1"]["size"] == 64
+
+    # POST /api/xray/inspect with explicit obs + policy
+    obs_vec = [0.0] * 22
+    obs_vec[2] = 45.0
+    obs_vec[5] = -6.0
+    obs_vec[6] = 1.0
+    obs_vec[13] = 0.8
+    obs_vec[21] = 38.0
+    st_x2, xray2 = _http_json(
+        base_url,
+        "/api/xray/inspect",
+        method="POST",
+        payload={"policy": "rl_sac", "obs": obs_vec},
+    )
+    assert st_x2 == 200
+    assert xray2["algorithm"] == "sac"
+    assert len(xray2["action"]) == 4
+
+    # Arena comparing rl_ppo, rl_sac, rl_td3
+    st_ar, arena = _http_json(
+        base_url,
+        "/api/arena/compare",
+        method="POST",
+        payload={
+            "policies": ["rl_ppo", "rl_sac", "rl_td3"],
+            "seed": 5000,
+            "scenario": "windy",
+            "wind_speed_mps": 4.0,
+            "initial_pos_m": [3.0, -2.0, 42.0],
+            "initial_vel_mps": [-0.5, 0.5, -6.0],
+            "initial_tilt_deg": 2.0,
+            "max_seconds": 35.0,
+        },
+    )
+    assert st_ar == 200
+    assert set(arena["runs"].keys()) == {"rl_ppo", "rl_sac", "rl_td3"}
+
+    # Monte Carlo with rl_sac
+    st_mc, mc = _http_json(
+        base_url,
+        "/api/montecarlo/run",
+        method="POST",
+        payload={
+            "policy": "rl_sac",
+            "num_trials": 2,
+            "base_seed": 5300,
+            "scenario": "windy",
+            "max_seconds": 35.0,
+        },
+    )
+    assert st_mc == 200
+    assert mc["policy"] == "rl_sac"
+    assert mc["num_trials"] == 2
+
+
+def test_phase4_staging_tower_catch_and_dual_booster_endpoints(live_server):
+    base_url, _ = live_server
+
+    # 1. POST /api/staging/run (6-phase orbital mission)
+    st_s, staging = _http_json(
+        base_url,
+        "/api/staging/run",
+        method="POST",
+        payload={
+            "material_preset": "steel_304l",
+            "propellant_type": "methalox",
+            "target_mode": "rtls",
+            "wind_speed_mps": 4.0,
+            "seed": 42,
+        },
+    )
+    assert st_s == 200
+    assert staging["mission_type"] == "full_orbital"
+    assert staging["summary"]["outcome"] == "landed"
+    assert len(staging["samples"]) > 20
+
+    # 2. POST /api/tower/catch (Mechazilla chopsticks catch)
+    st_t, tower = _http_json(
+        base_url,
+        "/api/tower/catch",
+        method="POST",
+        payload={
+            "material_preset": "steel_304l",
+            "propellant_type": "methalox",
+            "target_mode": "tower",
+            "wind_speed_mps": 4.0,
+            "seed": 42,
+        },
+    )
+    assert st_t == 200
+    assert tower["mission_type"] == "catch_tower"
+    assert tower["summary"]["outcome"] == "caught"
+    assert len(tower["samples"]) > 20
+
+    # 3. POST /api/dual/run (Falcon-Heavy dual-booster synchronized landing)
+    st_d, dual = _http_json(
+        base_url,
+        "/api/dual/run",
+        method="POST",
+        payload={
+            "material_preset": "al_li_2195",
+            "propellant_type": "methalox",
+            "wind_speed_mps": 3.5,
+            "seed": 42,
+        },
+    )
+    assert st_d == 200
+    assert dual["mission_type"] == "dual_booster"
+    assert dual["summary"]["both_landed"] is True
+    assert len(dual["samples"]) > 20

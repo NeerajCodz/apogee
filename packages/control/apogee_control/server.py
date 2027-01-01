@@ -1,16 +1,22 @@
-"""Thread-safe HTTP backend server for APOGEE Live Simulation, Guidance, Arena & RL Studio.
+"""Thread-safe HTTP backend server for APOGEE Live Simulation, Guidance, RL Zoo & X-Ray Studio.
 
 Serves:
-- Multi-app static UIs (`/`, `/apogee/`, `/vehicle-lab/`, `/flight-forensics/`, `/fleet-arena/`, `/mission-planner/`, `/wind-tunnel/`, `/rl-lab/`, `/viewer/`)
+- Multi-app static UIs (`/`, `/apogee/`, `/launch-tower/`, `/policy-xray/`, `/vehicle-lab/`, `/flight-forensics/`, `/fleet-arena/`, `/mission-planner/`, `/wind-tunnel/`, `/rl-lab/`, `/viewer/`)
 - `GET  /api/health`
 - `GET  /api/presets`
 - `GET  /api/scenarios`
+- `GET  /api/zoo/benchmark`
+- `GET  /api/sim/stream?session_id=...&hz=20&max_frames=600` (real-time SSE)
 - `POST /api/sim/reset`
 - `POST /api/sim/step`
 - `POST /api/sim/fault`
 - `POST /api/sim/sensor_fault`
 - `POST /api/sim/rollout`
 - `POST /api/sim/evaluate`
+- `POST /api/xray/inspect`
+- `POST /api/staging/run`
+- `POST /api/tower/catch`
+- `POST /api/dual/run`
 - `POST /api/guidance/trajectory`
 - `POST /api/arena/compare`
 - `POST /api/vehicle/design`
@@ -68,8 +74,10 @@ from apogee_vehicle_lab import (
 import apogee.envs  # noqa: F401 - ensure Apogee/RealisticRocketLanding-v1 is registered
 from apogee.envs import realistic_rocket as _rr_mod
 from apogee.telemetry.v2 import build_recording_v2, build_sample_v2
+from apogee_control.policy_xray import inspect_policy_step
 from apogee_control.realistic_controller import (
     ACTION_DIM,
+    OBS_DIM,
     RealisticAutopilot,
     load_realistic_config,
     tilt_angle_rad,
@@ -84,13 +92,31 @@ from apogee_control.realistic_train import (
     load_realistic_policy,
     train_realistic,
 )
+from apogee_control.rl_zoo import (
+    canonical_zoo_name,
+    find_zoo_checkpoint,
+    is_zoo_policy,
+    list_zoo_checkpoints,
+    load_zoo_benchmark,
+)
 
-SERVER_VERSION = "3.0"
+SERVER_VERSION = "4.0"
 MAX_REQUEST_BYTES = 4_194_304
 MAX_SESSIONS = 16
 MAX_STEP_BATCH = 250
 MAX_SESSION_HISTORY = 5000
-SUPPORTED_POLICIES = ("rl", "gfold", "mpc", "autopilot", "manual", "random")
+MAX_SSE_FRAMES = 3000
+SUPPORTED_POLICIES = (
+    "rl",
+    "rl_ppo",
+    "rl_sac",
+    "rl_td3",
+    "gfold",
+    "mpc",
+    "autopilot",
+    "manual",
+    "random",
+)
 SUPPORTED_FAULTS = ("engine_out", "gust_impulse")
 SUPPORTED_SENSOR_FAULTS = ("gps_blackout", "imu_spike", "restore")
 
@@ -762,6 +788,49 @@ def compute_flight_forensics(
     return report
 
 
+def run_staging_mission_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """Execute a 6-phase orbital booster staging mission via `apogee_staging`."""
+    try:
+        from apogee_staging import FullMissionConfig, run_full_mission
+    except ImportError as exc:
+        raise RuntimeError(f"apogee_staging package not installed: {exc}") from exc
+
+    if not payload:
+        return run_full_mission()
+    allowed = set(FullMissionConfig.__dataclass_fields__.keys())
+    clean = {k: v for k, v in payload.items() if k in allowed and v is not None}
+    cfg = FullMissionConfig(**clean)
+    return run_full_mission(cfg)
+
+
+def run_tower_catch_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """Execute a Mechazilla articulated chopsticks catch mission via `apogee_catch_tower`."""
+    try:
+        from apogee_catch_tower import CatchTowerConfig, run_catch_tower_mission
+    except ImportError as exc:
+        raise RuntimeError(f"apogee_catch_tower package not installed: {exc}") from exc
+
+    if not payload:
+        return run_catch_tower_mission()
+    allowed = set(CatchTowerConfig.__dataclass_fields__.keys())
+    clean = {k: v for k, v in payload.items() if k in allowed and v is not None}
+    return run_catch_tower_mission(clean or None)
+
+
+def run_dual_booster_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """Execute a Falcon-Heavy dual-booster synchronized landing via `apogee_catch_tower`."""
+    try:
+        from apogee_catch_tower import DualBoosterConfig, run_dual_booster_mission
+    except ImportError as exc:
+        raise RuntimeError(f"apogee_catch_tower package not installed: {exc}") from exc
+
+    if not payload:
+        return run_dual_booster_mission()
+    allowed = set(DualBoosterConfig.__dataclass_fields__.keys())
+    clean = {k: v for k, v in payload.items() if k in allowed and v is not None}
+    return run_dual_booster_mission(clean or None)
+
+
 @dataclass
 class _SimSession:
     session_id: str
@@ -773,6 +842,7 @@ class _SimSession:
     rl_policy: RealisticPolicy | None
     last_obs: np.ndarray
     last_info: dict[str, Any]
+    rl_policy_key: str | None = None
     done: bool = False
     outcome: str | None = None
     vehicle: dict[str, Any] = field(default_factory=dict)
@@ -798,9 +868,19 @@ class SimSessionManager:
         self._lock = threading.Lock()
         self._policy_cache: dict[str, RealisticPolicy] = {}
 
-    def _resolve_rl_policy(self, checkpoint_path: str | None) -> RealisticPolicy | None:
+    def _resolve_rl_policy(
+        self,
+        checkpoint_path: str | None,
+        *,
+        policy_name: str = "rl",
+    ) -> RealisticPolicy | None:
         if checkpoint_path:
             key = str(Path(checkpoint_path).resolve())
+        elif policy_name in ("rl_ppo", "rl_sac", "rl_td3"):
+            zoo_dir = find_zoo_checkpoint(policy_name, repo_root=self.repo_root)
+            if zoo_dir is None:
+                return None
+            key = str(zoo_dir.resolve())
         else:
             ckpts = list_realistic_checkpoints(
                 self.runs_dir, include_bundled=True, repo_root=self.repo_root
@@ -812,9 +892,66 @@ class SimSessionManager:
                 key = str(bundled.resolve())
             else:
                 key = str(Path(ckpts[0]["path"]).resolve())
-        if key not in self._policy_cache:
-            self._policy_cache[key] = load_realistic_policy(key)
-        return self._policy_cache[key]
+        with self._lock:
+            cached = self._policy_cache.get(key)
+        if cached is None:
+            loaded = load_realistic_policy(key)
+            with self._lock:
+                self._policy_cache[key] = loaded
+            return loaded
+        return cached
+
+    def inspect_xray(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Inspect live hidden activations and autograd Jacobian for a zoo policy."""
+        session_id = payload.get("session_id")
+        raw_obs = payload.get("obs")
+        ckpt_path = payload.get("checkpoint_path")
+        policy_arg = payload.get("policy")
+
+        obs_arr: np.ndarray
+        resolved_policy_name: str
+        if session_id is not None and raw_obs is None:
+            sid = str(session_id)
+            with self._lock:
+                session = self._sessions.get(sid)
+                if session is None:
+                    raise KeyError(f"unknown session_id: {sid}")
+                self._sessions.move_to_end(sid)
+            with session.lock:
+                obs_arr = np.asarray(session.last_obs, dtype=np.float32).copy()
+                if policy_arg is not None:
+                    resolved_policy_name = str(policy_arg).lower()
+                elif is_zoo_policy(session.policy_name):
+                    resolved_policy_name = session.policy_name
+                else:
+                    resolved_policy_name = "rl_ppo"
+        elif raw_obs is not None:
+            obs_vec = _finite_vec(raw_obs, OBS_DIM, "obs")
+            obs_arr = np.asarray(obs_vec, dtype=np.float32)
+            resolved_policy_name = str(policy_arg or "rl_ppo").lower()
+        else:
+            raise ValueError("either 'obs' (22 floats) or 'session_id' is required")
+
+        if ckpt_path is None:
+            canonical = canonical_zoo_name(resolved_policy_name)
+        else:
+            canonical = resolved_policy_name
+
+        rl_policy = self._resolve_rl_policy(ckpt_path, policy_name=canonical)
+        if rl_policy is None:
+            raise ValueError(
+                f"no trained RL checkpoint available for policy {canonical!r}"
+            )
+        top_k = int(_finite_float(payload.get("top_k", 16), "top_k", lo=4, hi=64))
+        result = inspect_policy_step(rl_policy, obs_arr, top_k=top_k)
+        result["policy"] = canonical
+        if session_id is not None:
+            result["session_id"] = str(session_id)
+        return result
+
+    def has_session(self, session_id: str) -> bool:
+        with self._lock:
+            return session_id in self._sessions
 
     def create_session(self, payload: dict[str, Any]) -> dict[str, Any]:
         env_kwargs, reset_opts = _parse_reset_payload(payload)
@@ -826,12 +963,14 @@ class SimSessionManager:
         ckpt_path = payload.get("checkpoint_path")
 
         rl_policy = None
-        if policy_name == "rl":
-            rl_policy = self._resolve_rl_policy(ckpt_path)
+        rl_policy_key = None
+        if is_zoo_policy(policy_name):
+            rl_policy = self._resolve_rl_policy(ckpt_path, policy_name=policy_name)
             if rl_policy is None:
                 raise ValueError(
-                    "no trained RL checkpoint available; train one or provide checkpoint_path"
+                    f"no trained RL checkpoint available for {policy_name!r}; train one or provide checkpoint_path"
                 )
+            rl_policy_key = ckpt_path or policy_name
 
         env = gym.make(REALISTIC_ENV_ID, **env_kwargs)
         try:
@@ -860,6 +999,7 @@ class SimSessionManager:
                 mpc=mpc,
                 policy_name=policy_name,
                 rl_policy=rl_policy,
+                rl_policy_key=rl_policy_key,
                 last_obs=obs,
                 last_info=info,
                 vehicle=vehicle_meta,
@@ -940,14 +1080,22 @@ class SimSessionManager:
             )
 
     def run_monte_carlo_request(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Execute a Monte Carlo dispersion batch using resolved RL checkpoint if needed."""
+        """Execute a Monte Carlo dispersion batch using resolved RL Zoo checkpoint if needed."""
         req = dict(payload)
         policy = str(req.get("policy", "rl")).lower()
-        if policy == "rl" and not req.get("checkpoint_path"):
-            rl_pol = self._resolve_rl_policy(None)
-            if rl_pol is not None:
+        if is_zoo_policy(policy):
+            if not req.get("checkpoint_path"):
+                rl_pol = self._resolve_rl_policy(None, policy_name=policy)
+                if rl_pol is None:
+                    raise ValueError(
+                        f"no trained RL checkpoint available for {policy!r}"
+                    )
                 req["checkpoint_path"] = str(rl_pol.run_dir)
-        return run_monte_carlo(req)
+            req["policy"] = "rl"
+        result = run_monte_carlo(req)
+        if is_zoo_policy(policy):
+            result["policy"] = policy
+        return result
 
     def inject_fault(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Inject a live mid-flight fault (`engine_out` or `gust_impulse`) into a session."""
@@ -1052,12 +1200,18 @@ class SimSessionManager:
 
         with session.lock:
             session.policy_name = policy_name
-            if policy_name == "rl" and (ckpt_path or session.rl_policy is None):
-                rl_policy = self._resolve_rl_policy(ckpt_path)
+            desired_key = ckpt_path or policy_name
+            if is_zoo_policy(policy_name) and (
+                session.rl_policy is None or session.rl_policy_key != desired_key
+            ):
+                rl_policy = self._resolve_rl_policy(ckpt_path, policy_name=policy_name)
                 if rl_policy is None:
-                    raise ValueError("no trained RL checkpoint available")
+                    raise ValueError(
+                        f"no trained RL checkpoint available for {policy_name!r}"
+                    )
                 rl_policy.reset(session.env)
                 session.rl_policy = rl_policy
+                session.rl_policy_key = desired_key
 
             samples: list[dict[str, Any]] = []
             for _ in range(steps_raw):
@@ -1069,7 +1223,7 @@ class SimSessionManager:
                     action = session.gfold(session.last_obs, info=session.last_info)
                 elif policy_name == "mpc":
                     action = session.mpc(session.last_obs, info=session.last_info)
-                elif policy_name == "rl" and session.rl_policy is not None:
+                elif is_zoo_policy(policy_name) and session.rl_policy is not None:
                     action = session.rl_policy(session.last_obs, info=session.last_info)
                 elif policy_name == "manual" and manual_act is not None:
                     action = manual_act
@@ -1106,10 +1260,12 @@ class SimSessionManager:
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Run one deterministic episode for a policy and return (recording_v2, metrics)."""
         rl_policy = None
-        if policy_name == "rl":
-            rl_policy = self._resolve_rl_policy(ckpt_path)
+        if is_zoo_policy(policy_name):
+            rl_policy = self._resolve_rl_policy(ckpt_path, policy_name=policy_name)
             if rl_policy is None:
-                raise ValueError("no trained RL checkpoint available")
+                raise ValueError(
+                    f"no trained RL checkpoint available for {policy_name!r}"
+                )
 
         env = gym.make(REALISTIC_ENV_ID, **env_kwargs)
         try:
@@ -1125,7 +1281,7 @@ class SimSessionManager:
             elif policy_name == "mpc":
                 ctrl = AdaptiveMPCController.from_env(env)
                 ctrl.reset()
-            elif policy_name == "rl" and rl_policy is not None:
+            elif is_zoo_policy(policy_name) and rl_policy is not None:
                 rl_policy.reset(env)
                 ctrl = rl_policy
             else:
@@ -1247,7 +1403,8 @@ class SimSessionManager:
             p = str(item).lower()
             if p not in SUPPORTED_POLICIES or p == "manual":
                 raise ValueError(
-                    f"arena policy must be one of ('rl', 'gfold', 'mpc', 'autopilot', 'random'), got {p!r}"
+                    "arena policy must be one of ('rl', 'rl_ppo', 'rl_sac', 'rl_td3', 'gfold', 'mpc', 'autopilot', 'random'), "
+                    f"got {p!r}"
                 )
             if p not in policies:
                 policies.append(p)
@@ -1516,6 +1673,8 @@ class ApogeeStudioServer(ThreadingHTTPServer):
         )
         self.app_roots: dict[str, Path] = {
             "apogee": self.repo_root / "apps" / "apogee" / "dist",
+            "launch-tower": self.repo_root / "apps" / "launch-tower" / "dist",
+            "policy-xray": self.repo_root / "apps" / "policy-xray" / "dist",
             "vehicle-lab": self.repo_root / "apps" / "vehicle-lab" / "dist",
             "flight-forensics": self.repo_root / "apps" / "flight-forensics" / "dist",
             "fleet-arena": self.repo_root / "apps" / "fleet-arena" / "dist",
@@ -1524,6 +1683,7 @@ class ApogeeStudioServer(ThreadingHTTPServer):
             "rl-lab": self.repo_root / "apps" / "rl-lab" / "dist",
             "viewer": self.repo_root / "apps" / "viewer" / "dist",
         }
+        self._shutdown_event = threading.Event()
         self.sessions = SimSessionManager(
             runs_dir=self.runs_dir, repo_root=self.repo_root
         )
@@ -1531,6 +1691,7 @@ class ApogeeStudioServer(ThreadingHTTPServer):
         super().__init__(server_address, ApogeeRequestHandler)
 
     def server_close(self) -> None:
+        self._shutdown_event.set()
         self.trainer.cancel_all()
         self.sessions.close_all()
         super().server_close()
@@ -1597,6 +1758,8 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
                     f"<p>Static build not found at <code>{root}</code>. Run the app build script or use the live API at <code>/api/health</code>.</p>"
                     "<ul>"
                     "<li><a style='color:#38bdf8' href='/apogee/'>APOGEE Simulator (/apogee/)</a></li>"
+                    "<li><a style='color:#38bdf8' href='/launch-tower/'>Tower &amp; Launch (/launch-tower/)</a></li>"
+                    "<li><a style='color:#38bdf8' href='/policy-xray/'>Policy X-Ray (/policy-xray/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/vehicle-lab/'>Vehicle Lab CAD (/vehicle-lab/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/flight-forensics/'>Flight Forensics (/flight-forensics/)</a></li>"
                     "<li><a style='color:#38bdf8' href='/fleet-arena/'>Fleet Arena (/fleet-arena/)</a></li>"
@@ -1645,6 +1808,132 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
         self._send_cors()
         self.end_headers()
 
+    def _handle_sse_stream(self, qs: dict[str, list[str]]) -> None:
+        """Stream live simulation frames over Server-Sent Events (`text/event-stream`)."""
+        session_id = (qs.get("session_id", [""])[0] or "").strip()
+        if not session_id:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "session_id is required"})
+            return
+        if not self.server.sessions.has_session(session_id):
+            self._send_json(
+                HTTPStatus.NOT_FOUND, {"error": f"unknown session_id: {session_id}"}
+            )
+            return
+
+        try:
+            hz = _finite_float(float(qs.get("hz", ["20"])[0]), "hz", lo=1.0, hi=60.0)
+            max_frames = int(
+                _finite_float(
+                    float(qs.get("max_frames", ["600"])[0]),
+                    "max_frames",
+                    lo=1.0,
+                    hi=float(MAX_SSE_FRAMES),
+                )
+            )
+            steps_per_frame = int(
+                _finite_float(
+                    float(qs.get("steps_per_frame", ["1"])[0]),
+                    "steps_per_frame",
+                    lo=1.0,
+                    hi=10.0,
+                )
+            )
+        except (ValueError, TypeError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        policy_override = qs.get("policy", [None])[0]
+        if policy_override is not None:
+            pol_str = str(policy_override).lower()
+            if pol_str not in SUPPORTED_POLICIES:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": f"policy must be one of {SUPPORTED_POLICIES}"},
+                )
+                return
+        else:
+            pol_str = None
+
+        self.send_response(HTTPStatus.OK)
+        self._send_cors()
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
+
+        period_s = 1.0 / hz
+        frames_sent = 0
+        try:
+            for frame_idx in range(1, max_frames + 1):
+                if self.server._shutdown_event.is_set():
+                    break
+                t_start = time.perf_counter()
+                step_payload: dict[str, Any] = {
+                    "session_id": session_id,
+                    "steps": steps_per_frame,
+                }
+                if pol_str is not None:
+                    step_payload["policy"] = pol_str
+                try:
+                    res = self.server.sessions.step_session(step_payload)
+                except (KeyError, ValueError) as exc:
+                    err_chunk = (
+                        f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+                    ).encode()
+                    self.wfile.write(err_chunk)
+                    self.wfile.flush()
+                    break
+
+                samples = res.get("samples", [])
+                done = bool(res.get("done", False))
+                outcome = res.get("outcome")
+                if samples:
+                    frames_sent += 1
+                    frame_data = {
+                        "session_id": session_id,
+                        "frame": frame_idx,
+                        "sample": samples[-1],
+                        "samples": samples,
+                        "done": done,
+                        "outcome": outcome,
+                    }
+                    chunk = (
+                        "event: frame\n"
+                        f"data: {json.dumps(frame_data, allow_nan=False)}\n\n"
+                    ).encode()
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+
+                if done:
+                    done_data = {
+                        "session_id": session_id,
+                        "outcome": outcome,
+                        "frames": frames_sent,
+                    }
+                    done_chunk = (
+                        "event: done\n"
+                        f"data: {json.dumps(done_data, allow_nan=False)}\n\n"
+                    ).encode()
+                    self.wfile.write(done_chunk)
+                    self.wfile.flush()
+                    break
+
+                remaining = period_s - (time.perf_counter() - t_start)
+                if remaining > 0.0 and self.server._shutdown_event.wait(
+                    timeout=remaining
+                ):
+                    break
+        except (
+            BrokenPipeError,
+            ConnectionResetError,
+            ConnectionAbortedError,
+            OSError,
+        ):
+            # Client disconnected cleanly — exit handler thread immediately.
+            return
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
@@ -1666,6 +1955,7 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
                     "policies": list(SUPPORTED_POLICIES),
                     "sensor_faults": list(SUPPORTED_SENSOR_FAULTS),
                     "scenarios": list_scenarios(),
+                    "zoo_checkpoints": list_zoo_checkpoints(self.server.repo_root),
                     "checkpoints": list_realistic_checkpoints(
                         self.server.runs_dir,
                         include_bundled=True,
@@ -1678,6 +1968,14 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/scenarios":
             self._send_json(HTTPStatus.OK, {"scenarios": list_scenarios()})
+            return
+
+        if path == "/api/zoo/benchmark":
+            self._send_json(HTTPStatus.OK, load_zoo_benchmark(self.server.repo_root))
+            return
+
+        if path == "/api/sim/stream":
+            self._handle_sse_stream(parse_qs(parsed.query))
             return
 
         if path == "/api/train/status":
@@ -1756,6 +2054,18 @@ class ApogeeRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, result)
             elif path == "/api/sim/evaluate":
                 result = self.server.sessions.evaluate(payload)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/xray/inspect":
+                result = self.server.sessions.inspect_xray(payload)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/staging/run":
+                result = run_staging_mission_request(payload)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/tower/catch":
+                result = run_tower_catch_request(payload)
+                self._send_json(HTTPStatus.OK, result)
+            elif path == "/api/dual/run":
+                result = run_dual_booster_request(payload)
                 self._send_json(HTTPStatus.OK, result)
             elif path == "/api/guidance/trajectory":
                 result = compute_guidance_trajectory(payload)

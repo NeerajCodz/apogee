@@ -26,6 +26,8 @@ where = [
   "packages/navigation",
   "packages/telemetry",
   "packages/vehicle_lab",
+  "packages/staging",
+  "packages/catch_tower",
 ]
 
 [tool.setuptools.package-data]

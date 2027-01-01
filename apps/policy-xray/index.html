@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · Neural RL Policy X-Ray &amp; Multi-Algorithm Zoo Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#3fd8f4" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">NEURAL POLICY X-RAY &amp; RL ZOO</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE</a>
+      <a class="nav-pill" data-app="launch-tower" href="/launch-tower/">Tower &amp; Launch</a>
+      <a class="nav-pill active" data-app="policy-xray" href="/policy-xray/">Policy X-Ray</a>
+      <a class="nav-pill" data-app="vehicle-lab" href="/vehicle-lab/">Vehicle Lab</a>
+      <a class="nav-pill" data-app="flight-forensics" href="/flight-forensics/">Forensics</a>
+      <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Planner</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <span id="backend-badge" class="status-pill offline">
+        <span class="dot"></span>
+        <span id="backend-label">Analytical X-Ray</span>
+      </span>
+      <button id="btn-gust-top" class="btn-warn">Inject Gust</button>
+      <button id="btn-reset-top" class="btn-primary">Reset Flight</button>
+    </div>
+  </header>
+
+  <main class="xray-grid">
+    <!-- Left Column: RL Zoo Policy Selector & Disturbance Workbench -->
+    <aside class="panel panel-left" aria-label="RL Zoo Controls">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>ACTIVE RL ZOO POLICY</h2>
+          <span id="policy-mode-chip" class="chip cyan">DIRECT MLP</span>
+        </div>
+        <div class="zoo-cards" role="radiogroup" aria-label="RL Zoo Algorithm">
+          <button class="zoo-card active" data-policy="rl_ppo">
+            <div class="zc-top"><strong class="cyan">PPO · rl_ppo</strong><span id="stat-ppo" class="mono-dim">100%</span></div>
+            <small>Proximal Policy Opt · 22→64→64→4</small>
+          </button>
+          <button class="zoo-card" data-policy="rl_sac">
+            <div class="zc-top"><strong class="emerald">SAC · rl_sac</strong><span id="stat-sac" class="mono-dim">95%</span></div>
+            <small>Soft Actor-Critic · Max-Entropy Wind</small>
+          </button>
+          <button class="zoo-card" data-policy="rl_td3">
+            <div class="zc-top"><strong class="amber">TD3 · rl_td3</strong><span id="stat-td3" class="mono-dim">95%</span></div>
+            <small>Twin Delayed DDPG · Crisp Damping</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>OOD FLIGHT PERTURBATIONS</h2>
+          <span id="outcome-chip" class="chip cyan">IN FLIGHT</span>
+        </div>
+        <div class="btn-row">
+          <button id="btn-play" class="btn-primary">Pause</button>
+          <button id="btn-reset" class="btn-secondary">Reset</button>
+          <button id="btn-gust" class="btn-warn">Gust!</button>
+        </div>
+
+        <div class="field" style="margin-top:9px">
+          <label for="sel-planet">Gravity Transfer Domain</label>
+          <select id="sel-planet">
+            <option value="earth" selected>Earth (9.81 m/s² · Dense Aero)</option>
+            <option value="mars">Mars (3.72 m/s² · Thin CO₂ OOD)</option>
+            <option value="moon">Moon (1.62 m/s² · Vacuum OOD)</option>
+          </select>
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-wind">Crosswind Speed</label><output id="out-wind">8.0 m/s</output></div>
+          <input id="sl-wind" type="range" min="0" max="16" step="0.5" value="8">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-tilt">Initial Tilt OOD</label><output id="out-tilt">12°</output></div>
+          <input id="sl-tilt" type="range" min="0" max="30" step="1" value="12">
+        </div>
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-alt">Initial Altitude</label><output id="out-alt">78 m</output></div>
+          <input id="sl-alt" type="range" min="35" max="140" step="5" value="78">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>LIVE NEURAL ACTION HEAD</h2>
+          <span id="xray-src-chip" class="mono-dim">22-OBS</span>
+        </div>
+        <div class="act-bars">
+          <div class="act-row"><span>Throttle</span><div class="act-track"><div id="bar-a0" class="act-fill cyan"></div></div><b id="val-a0">0.00</b></div>
+          <div class="act-row"><span>Gimbal P</span><div class="act-track"><div id="bar-a1" class="act-fill emerald"></div></div><b id="val-a1">0.00</b></div>
+          <div class="act-row"><span>Gimbal Y</span><div class="act-track"><div id="bar-a2" class="act-fill amber"></div></div><b id="val-a2">0.00</b></div>
+          <div class="act-row"><span>RCS Roll</span><div class="act-track"><div id="bar-a3" class="act-fill violet"></div></div><b id="val-a3">0.00</b></div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>TOP SALIENT SENSORS</h2>
+          <span class="mono-dim">|∂a/∂s|</span>
+        </div>
+        <div id="top-sensors" class="top-sensors"></div>
+      </div>
+    </aside>
+
+    <!-- Center Column: Live 3D Flight Viewport + RL Zoo Benchmark Table -->
+    <section class="center-col" aria-label="3D Flight and RL Zoo Benchmark">
+      <div class="viewport-stage">
+        <div id="viewport" role="img" aria-label="Live 3D RL Policy Flight Viewport"></div>
+
+        <div class="hud-top-left">
+          <div class="hud-card">
+            <div class="hud-eyebrow">LIVE NEURAL FLIGHT MONITOR</div>
+            <div id="hud-policy-title" class="hud-big">PPO · DIRECT MLP</div>
+            <div class="hud-meta">
+              <span id="hud-time">T+ 00.00 s</span>
+              <span>·</span>
+              <span id="hud-dominant">FOCUS: VELOCITY</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="pfd-pill"><span class="k">ALT AGL</span><strong id="hud-alt">78.0 m</strong></div>
+          <div class="pfd-pill"><span class="k">V_Z</span><strong id="hud-vz">-8.5 m/s</strong></div>
+          <div class="pfd-pill"><span class="k">TILT</span><strong id="hud-tilt">12.0°</strong></div>
+          <div class="pfd-pill"><span class="k">WIND</span><strong id="hud-wind">8.0 m/s</strong></div>
+        </div>
+      </div>
+
+      <!-- Bottom Compact RL Zoo Comparison Matrix -->
+      <div class="zoo-table-dock">
+        <div class="dock-head">
+          <h2>RL ZOO MULTI-ALGORITHM BENCHMARK</h2>
+          <span id="zoo-source-tag" class="mono-dim">PPO vs SAC vs TD3 vs G-FOLD vs MPC</span>
+        </div>
+        <table class="zoo-table">
+          <thead>
+            <tr>
+              <th>Policy</th>
+              <th>Size</th>
+              <th>Windy</th>
+              <th>Hard Windy</th>
+              <th>EKF Noisy</th>
+              <th>Droneship</th>
+              <th>Mean Err</th>
+            </tr>
+          </thead>
+          <tbody id="zoo-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Right Column: Real-Time Neural X-Ray SVGs & OOD Stress Frontier -->
+    <aside class="panel panel-right" aria-label="Neural Interpretability Telemetry">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MLP NEURAL ACTIVATION GRAPH (22 → 64 → 64 → 4)</h2>
+          <span id="mlp-active-chip" class="mono-dim">LIVE FIRING</span>
+        </div>
+        <div class="svg-card">
+          <svg id="svg-mlp" class="svg-mlp" viewBox="0 0 520 290" role="img" aria-label="Live MLP neuron activation network graph"></svg>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>4 × 22 JACOBIAN SALIENCY HEATMAP (∂a_j / ∂s_i)</h2>
+          <span id="saliency-peak-chip" class="mono-dim">AUTOGRAD</span>
+        </div>
+        <div class="svg-card">
+          <svg id="svg-saliency" class="svg-saliency" viewBox="0 0 520 216" role="img" aria-label="4 by 22 Jacobian saliency attribution heatmap"></svg>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>RL ZOO OOD STRESS FRONTIER</h2>
+          <div class="sweep-tabs" role="tablist" aria-label="OOD Stress Sweeps">
+            <button class="sweep-tab active" data-sweep="wind">Wind</button>
+            <button class="sweep-tab" data-sweep="tilt">Tilt</button>
+            <button class="sweep-tab" data-sweep="gravity">Gravity</button>
+          </div>
+        </div>
+        <div class="svg-card">
+          <svg id="svg-frontier" class="svg-frontier" viewBox="0 0 440 176" role="img" aria-label="RL Zoo OOD stress frontier chart"></svg>
+        </div>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

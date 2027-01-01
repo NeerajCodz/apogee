@@ -3,11 +3,13 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export const APP_CATALOG = [
-  { id: 'apogee', label: 'APOGEE Sim', serverPath: '/apogee/', staticPath: '../apogee/dist/index.html' },
+  { id: 'apogee', label: 'APOGEE', serverPath: '/apogee/', staticPath: '../apogee/dist/index.html' },
+  { id: 'launch-tower', label: 'Tower & Launch', serverPath: '/launch-tower/', staticPath: '../launch-tower/dist/index.html' },
+  { id: 'policy-xray', label: 'Policy X-Ray', serverPath: '/policy-xray/', staticPath: '../policy-xray/dist/index.html' },
   { id: 'vehicle-lab', label: 'Vehicle Lab', serverPath: '/vehicle-lab/', staticPath: '../vehicle-lab/dist/index.html' },
   { id: 'flight-forensics', label: 'Forensics', serverPath: '/flight-forensics/', staticPath: '../flight-forensics/dist/index.html' },
   { id: 'fleet-arena', label: 'Fleet Arena', serverPath: '/fleet-arena/', staticPath: '../fleet-arena/dist/index.html' },
-  { id: 'mission-planner', label: 'Mission Planner', serverPath: '/mission-planner/', staticPath: '../mission-planner/dist/index.html' },
+  { id: 'mission-planner', label: 'Planner', serverPath: '/mission-planner/', staticPath: '../mission-planner/dist/index.html' },
   { id: 'wind-tunnel', label: 'Wind Tunnel', serverPath: '/wind-tunnel/', staticPath: '../wind-tunnel/dist/index.html' },
   { id: 'rl-lab', label: 'RL Lab', serverPath: '/rl-lab/', staticPath: '../rl-lab/dist/index.html' },
   { id: 'viewer', label: 'Replay', serverPath: '/viewer/', staticPath: '../viewer/dist/index.html' }
@@ -392,6 +394,342 @@ export function renderStripChart(svgEl, seriesList = [], {
     <text x="${w - padR}" y="11" text-anchor="end" fill="#6f8799" font-size="8.5" font-family="monospace">${unit}</text>
     <text x="${padL}" y="${h - 4}" fill="#6f8799" font-size="8" font-family="monospace">${t0.toFixed(1)}s</text>
     <text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="#6f8799" font-size="8" font-family="monospace">${t1.toFixed(1)}s</text>
+  `;
+}
+
+// ============================================================================
+// PHASE 4 NEURAL POLICY X-RAY & RL ZOO OOD SVG RENDERERS
+// ============================================================================
+
+const DEFAULT_OBS_SHORT = [
+  'Px', 'Py', 'Pz', 'Vx', 'Vy', 'Vz',
+  'Qw', 'Qx', 'Qy', 'Qz', 'Wx', 'Wy', 'Wz',
+  'Fuel', 'CoM', 'Wx_w', 'Wy_w', 'Wz_w',
+  'GmbP', 'GmbY', 'DynQ', 'AGL'
+];
+
+const DEFAULT_ACT_LABELS = ['Throttle', 'Gimbal P', 'Gimbal Y', 'RCS Roll'];
+
+function downsampleArray(arr, targetLen) {
+  if (!Array.isArray(arr) || arr.length === 0) {
+    return new Array(targetLen).fill(0);
+  }
+  if (arr.length <= targetLen) {
+    const out = arr.slice();
+    while (out.length < targetLen) out.push(0);
+    return out;
+  }
+  const out = [];
+  const step = arr.length / targetLen;
+  for (let i = 0; i < targetLen; i++) {
+    const start = Math.floor(i * step);
+    const end = Math.max(start + 1, Math.floor((i + 1) * step));
+    let best = 0;
+    for (let j = start; j < end && j < arr.length; j++) {
+      if (Math.abs(arr[j]) > Math.abs(best)) best = arr[j];
+    }
+    out.push(Number(best) || 0);
+  }
+  return out;
+}
+
+function neuronFill(val) {
+  const v = Math.max(-1, Math.min(1, Number(val) || 0));
+  const mag = Math.abs(v);
+  if (v >= 0) {
+    const r = Math.round(24 + 39 * mag);
+    const g = Math.round(70 + 160 * mag);
+    const b = Math.round(92 + 152 * mag);
+    return `rgb(${r},${g},${b})`;
+  }
+  const r = Math.round(75 + 180 * mag);
+  const g = Math.round(35 + 88 * mag);
+  const b = Math.round(32 + 28 * mag);
+  return `rgb(${r},${g},${b})`;
+}
+
+/**
+ * Animated 22 -> 16 -> 16 -> 4 MLP Neural Activation Graph colored by real neuron
+ * activation & saliency/edge weight.
+ */
+export function renderNeuralNetworkGraph(svgEl, activations = {}, saliency = {}) {
+  if (!svgEl) return;
+  const w = 520;
+  const h = 290;
+
+  const inputRaw = Array.isArray(activations.input)
+    ? activations.input
+    : Array.isArray(saliency.channel_importance)
+      ? saliency.channel_importance
+      : new Array(22).fill(0);
+  const h0Raw = activations.layer_0_top16 ?? activations.layer_0 ?? [];
+  const h1Raw = activations.layer_1_top16 ?? activations.layer_1 ?? [];
+  const outRaw = activations.output ?? activations.actions ?? [0, 0, 0, 0];
+
+  const lIn = downsampleArray(inputRaw, 22);
+  const lH0 = downsampleArray(h0Raw, 16);
+  const lH1 = downsampleArray(h1Raw, 16);
+  const lOut = downsampleArray(outRaw, 4);
+  const sal = downsampleArray(saliency.channel_importance ?? saliency.saliency ?? lIn.map(Math.abs), 22);
+  const maxSal = Math.max(0.05, ...sal.map(Math.abs));
+
+  const layers = [
+    { name: 'OBS (22)', x: 64, vals: lIn, r: 4.3, labels: DEFAULT_OBS_SHORT },
+    { name: 'MLP H0 (64→16)', x: 196, vals: lH0, r: 5.2, labels: null },
+    { name: 'MLP H1 (64→16)', x: 328, vals: lH1, r: 5.2, labels: null },
+    { name: 'ACTION (4)', x: 446, vals: lOut, r: 7.4, labels: DEFAULT_ACT_LABELS }
+  ];
+
+  const topPad = 28;
+  const botPad = 18;
+  const usableH = h - topPad - botPad;
+
+  const coords = layers.map(layer => {
+    const n = layer.vals.length;
+    return layer.vals.map((val, idx) => {
+      const frac = n === 1 ? 0.5 : idx / (n - 1);
+      const y = topPad + frac * usableH;
+      return { x: layer.x, y, val };
+    });
+  });
+
+  // Draw sparse, high-salience weighted edges so the graph stays crisp and legible
+  const edges = [];
+  for (let l = 0; l < layers.length - 1; l++) {
+    const src = coords[l];
+    const dst = coords[l + 1];
+    for (let i = 0; i < src.length; i++) {
+      for (let j = 0; j < dst.length; j++) {
+        // Connect nearest neighbors + strongest activations so visual clutter stays clean
+        const ratioDiff = Math.abs(i / Math.max(1, src.length - 1) - j / Math.max(1, dst.length - 1));
+        const prod = src[i].val * dst[j].val;
+        const salBoost = l === 0 ? Math.abs(sal[i]) / maxSal : 1;
+        const strength = Math.abs(prod) * (0.45 + 0.55 * salBoost);
+        if (ratioDiff < 0.16 || strength > 0.24 || l === 2) {
+          const alpha = Math.max(0.05, Math.min(0.68, 0.08 + strength * 0.65));
+          const stroke = prod >= 0 ? '#3fd8f4' : '#ff7a3d';
+          const sw = 0.55 + Math.min(1.6, strength * 1.4);
+          edges.push(
+            `<line x1="${src[i].x.toFixed(1)}" y1="${src[i].y.toFixed(1)}" x2="${dst[j].x.toFixed(1)}" y2="${dst[j].y.toFixed(1)}" stroke="${stroke}" stroke-opacity="${alpha.toFixed(2)}" stroke-width="${sw.toFixed(2)}"/>`
+          );
+        }
+      }
+    }
+  }
+
+  // Draw neurons + labels
+  const nodes = [];
+  for (let l = 0; l < layers.length; l++) {
+    const layer = layers[l];
+    const pts = coords[l];
+    nodes.push(
+      `<text x="${layer.x}" y="15" text-anchor="middle" fill="#8ea6b8" font-size="9" font-weight="600" font-family="monospace">${layer.name}</text>`
+    );
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const fill = neuronFill(p.val);
+      const isHot = Math.abs(p.val) > 0.55;
+      const strokeCol = l === 0 && (Math.abs(sal[i]) / maxSal) > 0.6 ? '#ffb838' : isHot ? '#e8f7ff' : '#264157';
+      nodes.push(
+        `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${layer.r}" fill="${fill}" stroke="${strokeCol}" stroke-width="${isHot ? 1.4 : 0.9}"/>`
+      );
+      if (l === 0 && layer.labels) {
+        nodes.push(
+          `<text x="${(p.x - 9).toFixed(1)}" y="${(p.y + 3).toFixed(1)}" text-anchor="end" fill="#8ea6b8" font-size="7.5" font-family="monospace">${layer.labels[i]}</text>`
+        );
+      } else if (l === 3 && layer.labels) {
+        nodes.push(
+          `<text x="${(p.x + 12).toFixed(1)}" y="${(p.y - 1).toFixed(1)}" fill="#eef5fa" font-size="8.5" font-weight="600" font-family="monospace">${layer.labels[i]}</text>` +
+          `<text x="${(p.x + 12).toFixed(1)}" y="${(p.y + 9).toFixed(1)}" fill="#3fd8f4" font-size="8" font-family="monospace">${Number(p.val).toFixed(2)}</text>`
+        );
+      }
+    }
+  }
+
+  svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svgEl.innerHTML = `
+    <rect x="0" y="0" width="${w}" height="${h}" rx="6" fill="#071019"/>
+    ${edges.join('')}
+    ${nodes.join('')}
+  `;
+}
+
+/**
+ * 4 x 22 Jacobian Saliency Attribution Heatmap + Grouped Physical Importance Bars.
+ */
+export function renderSaliencyHeatmap(svgEl, jacobian = [], labels = DEFAULT_OBS_SHORT, {
+  actionLabels = DEFAULT_ACT_LABELS,
+  groupAttribution = null
+} = {}) {
+  if (!svgEl) return;
+  const w = 520;
+  const h = 216;
+  const rows = 4;
+  const cols = 22;
+
+  const mat = [];
+  let maxAbs = 0.05;
+  for (let r = 0; r < rows; r++) {
+    const row = Array.isArray(jacobian[r]) ? jacobian[r] : new Array(cols).fill(0);
+    const normRow = [];
+    for (let c = 0; c < cols; c++) {
+      const v = Number(row[c]) || 0;
+      normRow.push(v);
+      if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+    }
+    mat.push(normRow);
+  }
+
+  const gridX = 64;
+  const gridY = 24;
+  const cellW = 19.6;
+  const cellH = 22;
+
+  const cells = [];
+  for (let c = 0; c < cols; c++) {
+    const lbl = labels[c] ?? `s${c}`;
+    const cx = gridX + c * cellW + cellW * 0.5;
+    cells.push(
+      `<text x="${cx.toFixed(1)}" y="${gridY - 6}" text-anchor="middle" fill="#8ea6b8" font-size="7.2" font-family="monospace">${lbl}</text>`
+    );
+  }
+
+  for (let r = 0; r < rows; r++) {
+    const ry = gridY + r * cellH;
+    cells.push(
+      `<text x="${gridX - 6}" y="${(ry + 14).toFixed(1)}" text-anchor="end" fill="#cfe0eb" font-size="8.2" font-family="monospace">${actionLabels[r] ?? `a${r}`}</text>`
+    );
+    for (let c = 0; c < cols; c++) {
+      const v = mat[r][c] / maxAbs;
+      const mag = Math.min(1, Math.abs(v));
+      const fill = v >= 0
+        ? `rgba(63, 216, 244, ${(0.08 + mag * 0.88).toFixed(2)})`
+        : `rgba(255, 122, 61, ${(0.08 + mag * 0.88).toFixed(2)})`;
+      cells.push(
+        `<rect x="${(gridX + c * cellW + 1).toFixed(1)}" y="${(ry + 1).toFixed(1)}" width="${(cellW - 2).toFixed(1)}" height="${(cellH - 2).toFixed(1)}" rx="2.5" fill="${fill}" stroke="#132434" stroke-width="0.6"/>`
+      );
+    }
+  }
+
+  // Grouped physical importance bar chart along bottom
+  const groupDefs = [
+    { key: 'position', label: 'Position', cols: [0, 1, 2], color: '#3fd8f4' },
+    { key: 'velocity', label: 'Velocity', cols: [3, 4, 5], color: '#38e0a8' },
+    { key: 'attitude', label: 'Attitude', cols: [6, 7, 8, 9], color: '#ffb838' },
+    { key: 'ang_vel', label: 'AngVel', cols: [10, 11, 12], color: '#ff7a3d' },
+    { key: 'fuel_com', label: 'Fuel/CoM', cols: [13, 14], color: '#9b8aff' },
+    { key: 'wind', label: 'Wind', cols: [15, 16, 17], color: '#58b8ff' },
+    { key: 'gimbal_q_agl', label: 'Q/AGL', cols: [18, 19, 20, 21], color: '#f278b8' }
+  ];
+
+  const groupVals = groupDefs.map(g => {
+    if (groupAttribution && Number.isFinite(Number(groupAttribution[g.key]))) {
+      return Number(groupAttribution[g.key]);
+    }
+    let acc = 0;
+    for (const c of g.cols) {
+      for (let r = 0; r < rows; r++) acc += Math.abs(mat[r][c]);
+    }
+    return acc;
+  });
+  const totalG = groupVals.reduce((a, b) => a + b, 0) || 1;
+  const barY = 136;
+  const barW = (w - 32) / groupDefs.length;
+  const bars = groupDefs.map((g, i) => {
+    const pct = (groupVals[i] / totalG) * 100;
+    const bx = 16 + i * barW;
+    const fillW = Math.max(2, (Math.min(60, pct) / 60) * (barW - 14));
+    return `
+      <text x="${bx.toFixed(1)}" y="${barY}" fill="#bfd0de" font-size="8.2" font-family="monospace">${g.label}</text>
+      <text x="${(bx + barW - 14).toFixed(1)}" y="${barY}" text-anchor="end" fill="#eef5fa" font-size="8.2" font-weight="600" font-family="monospace">${pct.toFixed(0)}%</text>
+      <rect x="${bx.toFixed(1)}" y="${barY + 5}" width="${(barW - 14).toFixed(1)}" height="8" rx="3" fill="#0d1b28" stroke="#1b3042"/>
+      <rect x="${bx.toFixed(1)}" y="${barY + 5}" width="${fillW.toFixed(1)}" height="8" rx="3" fill="${g.color}"/>
+    `;
+  });
+
+  svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svgEl.innerHTML = `
+    <rect x="0" y="0" width="${w}" height="${h}" rx="6" fill="#071019"/>
+    ${cells.join('')}
+    <text x="16" y="${barY - 12}" fill="#6f8799" font-size="8" font-family="monospace">PHYSICAL CHANNEL ATTRIBUTION (|∂a/∂s| SHARE)</text>
+    ${bars.join('')}
+    <text x="16" y="${h - 10}" fill="#3fd8f4" font-size="8" font-family="monospace">■ +∂a/∂s</text>
+    <text x="74" y="${h - 10}" fill="#ff7a3d" font-size="8" font-family="monospace">■ −∂a/∂s</text>
+    <text x="${w - 16}" y="${h - 10}" text-anchor="end" fill="#6f8799" font-size="8" font-family="monospace">Peak |J| = ${maxAbs.toFixed(3)}</text>
+  `;
+}
+
+/**
+ * Multi-Algorithm RL Zoo OOD Stress Frontier Chart (PPO vs SAC vs TD3 vs G-FOLD/MPC)
+ * across Wind, Tilt, or Planet Gravity Transfer.
+ */
+export function renderStressFrontierChart(svgEl, curves = {}, {
+  xLabels = [],
+  xTitle = 'OOD Sweep',
+  yTitle = 'Landing Rate %'
+} = {}) {
+  if (!svgEl) return;
+  const w = 440;
+  const h = 176;
+  const padL = 38;
+  const padR = 14;
+  const padT = 24;
+  const padB = 30;
+  const pw = w - padL - padR;
+  const ph = h - padT - padB;
+
+  const palette = {
+    rl_ppo: { label: 'PPO', color: '#3fd8f4' },
+    rl_sac: { label: 'SAC', color: '#38e0a8' },
+    rl_td3: { label: 'TD3', color: '#ffb838' },
+    gfold: { label: 'G-FOLD', color: '#9b8aff' },
+    mpc: { label: 'MPC', color: '#ff7a3d' }
+  };
+
+  const seriesEntries = Object.entries(curves || {}).filter(([, arr]) => Array.isArray(arr) && arr.length > 0);
+  const nPts = Math.max(2, xLabels.length, ...seriesEntries.map(([, arr]) => arr.length));
+  const xAt = i => padL + (i / Math.max(1, nPts - 1)) * pw;
+  const yAt = pct => padT + ph - (Math.max(0, Math.min(100, pct)) / 100) * ph;
+
+  const grid = [0, 25, 50, 75, 100].map(pct => {
+    const gy = yAt(pct).toFixed(1);
+    return `
+      <line x1="${padL}" y1="${gy}" x2="${w - padR}" y2="${gy}" stroke="#172a3b" stroke-dasharray="3,3"/>
+      <text x="${padL - 5}" y="${Number(gy) + 3}" text-anchor="end" fill="#6f8799" font-size="8" font-family="monospace">${pct}%</text>
+    `;
+  }).join('');
+
+  const xTicks = Array.from({ length: nPts }, (_, i) => {
+    const lbl = xLabels[i] ?? `${i}`;
+    return `<text x="${xAt(i).toFixed(1)}" y="${h - 12}" text-anchor="middle" fill="#8ea6b8" font-size="8.2" font-family="monospace">${lbl}</text>`;
+  }).join('');
+
+  const lines = [];
+  const legend = [];
+  seriesEntries.forEach(([key, arr], sIdx) => {
+    const style = palette[key] ?? { label: key.toUpperCase(), color: '#eef5fa' };
+    const vals = arr.map(v => (v <= 1.01 ? v * 100 : v));
+    const pts = vals.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ');
+    const dots = vals.map((v, i) =>
+      `<circle cx="${xAt(i).toFixed(1)}" cy="${yAt(v).toFixed(1)}" r="3.1" fill="${style.color}" stroke="#060b12" stroke-width="1"/>`
+    ).join('');
+    lines.push(`<polyline points="${pts}" fill="none" stroke="${style.color}" stroke-width="2.1" stroke-linejoin="round"/>${dots}`);
+    const lx = padL + sIdx * 72;
+    legend.push(
+      `<rect x="${lx}" y="7" width="8" height="3" rx="1" fill="${style.color}"/>` +
+      `<text x="${lx + 11}" y="11" fill="${style.color}" font-size="8.5" font-weight="600" font-family="monospace">${style.label}</text>`
+    );
+  });
+
+  svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svgEl.innerHTML = `
+    <rect x="0" y="0" width="${w}" height="${h}" rx="6" fill="#071019"/>
+    ${grid}
+    <line x1="${padL}" y1="${padT + ph}" x2="${w - padR}" y2="${padT + ph}" stroke="#2b4358"/>
+    ${lines.join('')}
+    ${legend.join('')}
+    ${xTicks}
+    <text x="${w - padR}" y="11" text-anchor="end" fill="#6f8799" font-size="8" font-family="monospace">${xTitle} · ${yTitle}</text>
   `;
 }
 

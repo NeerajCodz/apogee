@@ -29,6 +29,14 @@ export {
 } from './rocket_mesh.js';
 
 export {
+  createCatchTower
+} from './tower_mesh.js';
+
+export {
+  createStage2Mesh
+} from './stage2_mesh.js';
+
+export {
   PLANET_THEMES,
   TIME_OF_DAY_PRESETS,
   createEnvironment,
@@ -61,7 +69,12 @@ export {
   designCustomVehicle,
   analyzeFlightRecording,
   exportRecordingCsv,
-  runMonteCarloClient
+  runMonteCarloClient,
+  simulateFullOrbitalMission,
+  simulateCatchTower,
+  simulateDualBooster,
+  simulatePolicyXRay,
+  getZooBenchmarkFallback
 } from './live_physics.js';
 
 export {
@@ -75,5 +88,8 @@ export {
   renderDonutChart,
   renderDeltaVWaterfall,
   renderMonteCarloEllipse,
-  renderStripChart
+  renderStripChart,
+  renderNeuralNetworkGraph,
+  renderSaliencyHeatmap,
+  renderStressFrontierChart
 } from './hud.js';

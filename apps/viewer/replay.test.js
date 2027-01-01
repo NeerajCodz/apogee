@@ -10,6 +10,7 @@ import {
   analyzeFlightRecording,
   computeMassProperties,
   computeWindTunnelAnalysis,
+  createCatchTower,
   createFloodlightConeMaterial,
   createGerstnerOceanMaterial,
   createLandingComplex,
@@ -19,13 +20,22 @@ import {
   createRealisticRocket,
   createReentryPlasmaMaterial,
   createRocketAudio,
+  createStage2Mesh,
   createVolumetricPlumeMaterial,
   designCustomVehicle,
   exportRecordingCsv,
+  getZooBenchmarkFallback,
   planTrajectory,
+  renderNeuralNetworkGraph,
+  renderSaliencyHeatmap,
+  renderStressFrontierChart,
   runArenaComparison,
   runMonteCarloClient,
-  sampleGerstnerWaveHeight
+  sampleGerstnerWaveHeight,
+  simulateCatchTower,
+  simulateDualBooster,
+  simulateFullOrbitalMission,
+  simulatePolicyXRay
 } from '@apogee/ui';
 import { Scene } from 'three';
 import { recording, atTime } from './replay.js';
@@ -342,7 +352,7 @@ test('multi-engine cluster (1/3/9), engine-out health, reentry plasma, slosh cut
   assert.equal(rocket.root.getObjectByName('rocket_body').material.opacity, 0.24); // cutaway remains active
 });
 
-test('vectors support G-FOLD predicted trajectory, glide-slope corridor, EKF 3-sigma ellipsoid, and HUD lists all 8 apps', () => {
+test('vectors support G-FOLD predicted trajectory, glide-slope corridor, EKF 3-sigma ellipsoid, and HUD lists all 10 apps', () => {
   const scene = new Scene();
   const vectors = createPhysicsVectors(scene);
 
@@ -358,6 +368,8 @@ test('vectors support G-FOLD predicted trajectory, glide-slope corridor, EKF 3-s
   const ids = APP_CATALOG.map(a => a.id);
   assert.deepEqual(ids, [
     'apogee',
+    'launch-tower',
+    'policy-xray',
     'vehicle-lab',
     'flight-forensics',
     'fleet-arena',
@@ -366,6 +378,63 @@ test('vectors support G-FOLD predicted trajectory, glide-slope corridor, EKF 3-s
     'rl-lab',
     'viewer'
   ]);
+});
+
+test('Phase 4 UI: Catch Tower, Stage 2 mesh, SVG X-Ray renderers, and orbital/catch/dual/X-Ray simulators', () => {
+  const tower = createCatchTower({ heightM: 32, catchHeightM: 16, showOLM: true });
+  tower.setArmState({ heightM: 18.5, openAngleRad: 0.08, clamping: true, pinLoadKn: 145, timeS: 2.0 });
+  assert.equal(tower.getState().clamping, true);
+  assert.equal(tower.getState().heightM, 18.5);
+  assert.equal(tower.getClampWorldPoints().length, 2);
+  tower.setOLMVisible(false);
+  assert.equal(tower.olmGroup.visible, false);
+
+  const s2 = createStage2Mesh({ materialPreset: 'steel_304l', propellantType: 'methalox' });
+  s2.setSeparated(true);
+  s2.setVacuumThrust(0.95, 1.5);
+  assert.equal(s2.isSeparated(), true);
+  assert.equal(s2.plumeGroup.visible, true);
+  s2.setFairingOpen(0.5);
+  s2.setVacuumThrust(0, 2.0);
+  assert.equal(s2.plumeGroup.visible, false);
+
+  // Full 6-phase orbital mission simulator
+  const orbital = simulateFullOrbitalMission({ target_mode: 'rtls', seed: 42 });
+  assert.equal(orbital.mission_type, 'full_orbital');
+  assert.equal(orbital.summary.outcome, 'landed');
+  assert.equal(orbital.phases.length, 6);
+  assert.ok(orbital.samples.some(s => s.stage2.separated && s.stage2.throttle > 0.5));
+
+  // Mechazilla catch tower simulator
+  const catchRun = simulateCatchTower({ seed: 42 });
+  assert.equal(catchRun.mission_type, 'catch_tower');
+  assert.equal(catchRun.summary.outcome, 'caught');
+  assert.ok(catchRun.samples.some(s => s.tower_state.clamping));
+
+  // Dual-booster synchronized landing simulator
+  const dualRun = simulateDualBooster({ seed: 42 });
+  assert.equal(dualRun.mission_type, 'dual_booster');
+  assert.equal(dualRun.summary.both_landed, true);
+  assert.ok(dualRun.summary.min_separation_m > 10);
+  assert.ok(dualRun.samples[0].booster_b?.rocket);
+
+  // Neural policy X-Ray + RL Zoo fallback + SVG renderers
+  const obs = new Array(22).fill(0);
+  obs[0] = 8.0; obs[2] = 42.0; obs[5] = -9.5; obs[15] = 7.5; obs[21] = 35.0;
+  const xray = simulatePolicyXRay('rl_sac', obs);
+  assert.equal(xray.activations.layer_0.length, 64);
+  assert.equal(xray.activations.layer_1.length, 64);
+  assert.equal(xray.jacobian.length, 4);
+  assert.equal(xray.jacobian[0].length, 22);
+
+  const mockSvg = { attrs: {}, innerHTML: '', setAttribute(k, v) { this.attrs[k] = v; } };
+  renderNeuralNetworkGraph(mockSvg, xray.activations, xray.saliency);
+  assert.ok(mockSvg.innerHTML.includes('<circle'));
+  renderSaliencyHeatmap(mockSvg, xray.jacobian, xray.obs_labels);
+  assert.ok(mockSvg.innerHTML.includes('<rect'));
+  const zoo = getZooBenchmarkFallback();
+  renderStressFrontierChart(mockSvg, zoo.ood_sweeps.wind.curves, { xLabels: zoo.ood_sweeps.wind.x_labels });
+  assert.ok(mockSvg.innerHTML.includes('<polyline'));
 });
 
 test('Phase 3 UI: Methalox plume shader, parametric rocket morphing, Vehicle Architect, Forensics, and Monte Carlo CEP', () => {

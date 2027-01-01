@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apogee-catch-tower"
+version = "0.1.0"
+description = "Mechazilla articulated catch-tower and Falcon-Heavy dual-booster synchronized landing environments"
+requires-python = ">=3.12,<3.13"
+dependencies = ["gymnasium", "mujoco", "numpy"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["apogee_catch_tower*"]

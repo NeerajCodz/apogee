@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "run_id": "rl_landing_td3",
+  "created_utc": "2027-01-01T12:58:57.499269+00:00",
+  "environment": "Apogee/RealisticRocketLanding-v1",
+  "algorithm": "td3",
+  "mode": "direct",
+  "residual_scale": 0.3,
+  "seed": 244,
+  "total_timesteps": 4096,
+  "target_timesteps": 4096,
+  "episodes": 4,
+  "mean_reward": 64.3171,
+  "landing_rate": 0.5,
+  "bc_warmstart": {
+    "samples": 46104,
+    "replay_seeded": 31590,
+    "final_mse": 0.004351,
+    "critic_warmup_mse": 0.003286,
+    "dagger_rounds": 2,
+    "expert_policy": "autopilot"
+  },
+  "sb3_version": "2.9.2",
+  "obs_dim": 22,
+  "action_dim": 4,
+  "files": {
+    "model": {
+      "name": "model.zip",
+      "sha256": "1f570ef904c8b04584201b83783f8ce356eb2c3b25824dc2023d90fe8811ac28"
+    },
+    "vecnormalize": {
+      "name": "vecnormalize.pkl",
+      "sha256": "e1eaaf1ce020fd9f001a167e0c4cad32eeb684e72e5a0aaf02ca42947f7f11f3"
+    },
+    "config": {
+      "name": "config.json",
+      "sha256": "e86728ece67145c0788e5433f443860be90e6a21bdc3240cb46e4c9ec78be49e"
+    }
+  }
+}

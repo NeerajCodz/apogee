@@ -18,6 +18,7 @@ import math
 import pickle
 import threading
 import time
+import zipfile
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -71,6 +72,20 @@ def find_bundled_checkpoint(repo_root: str | Path | None = None) -> Path | None:
 
 def _file_sha256(path: Path) -> str:
     return hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
+
+
+def _recompress_zip_deflated(path: Path) -> None:
+    """Recompress an SB3 zip archive with ZIP_DEFLATED level 9 for compact storage."""
+    tmp = path.with_suffix(".zip.tmp")
+    with (
+        zipfile.ZipFile(path, "r") as zin,
+        zipfile.ZipFile(
+            tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+        ) as zout,
+    ):
+        for info in zin.infolist():
+            zout.writestr(info.filename, zin.read(info.filename))
+    tmp.replace(path)
 
 
 def _divisor(total: int, limit: int) -> int:
@@ -772,6 +787,7 @@ def train_realistic(
         model_path = run_dir / "model.zip"
         vecnorm_path = run_dir / "vecnormalize.pkl"
         model.save(model_path)
+        _recompress_zip_deflated(model_path)
         vec_env.save(str(vecnorm_path))
 
         last_snap = callback.history[-1] if callback.history else {}

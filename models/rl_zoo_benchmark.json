@@ -1,0 +1,1093 @@
+{
+  "schema_version": 4,
+  "generated_utc": "2027-01-01T13:36:49.344151+00:00",
+  "environment": "Apogee/RealisticRocketLanding-v1",
+  "benchmark_wall_s": 1128.96,
+  "policies": {
+    "rl_ppo": {
+      "label": "RL PPO (Direct MLP)",
+      "size_kb": 171.5,
+      "windy_rate": 1.0,
+      "hard_windy_rate": 1.0,
+      "ekf_noisy_rate": 0.9,
+      "droneship_rate": 0.9,
+      "mean_err_m": 0.495
+    },
+    "rl_sac": {
+      "label": "RL SAC (Direct MLP)",
+      "size_kb": 261.1,
+      "windy_rate": 0.9,
+      "hard_windy_rate": 1.0,
+      "ekf_noisy_rate": 1.0,
+      "droneship_rate": 0.7,
+      "mean_err_m": 0.567
+    },
+    "rl_td3": {
+      "label": "RL TD3 (Direct MLP)",
+      "size_kb": 275.6,
+      "windy_rate": 0.85,
+      "hard_windy_rate": 0.8,
+      "ekf_noisy_rate": 0.8,
+      "droneship_rate": 1.0,
+      "mean_err_m": 0.863
+    },
+    "gfold": {
+      "label": "G-FOLD Optimal",
+      "size_kb": 0,
+      "windy_rate": 1.0,
+      "hard_windy_rate": 1.0,
+      "ekf_noisy_rate": 0.9,
+      "droneship_rate": 1.0,
+      "mean_err_m": 0.671
+    },
+    "mpc": {
+      "label": "Adaptive MPC",
+      "size_kb": 0,
+      "windy_rate": 1.0,
+      "hard_windy_rate": 1.0,
+      "ekf_noisy_rate": 0.9,
+      "droneship_rate": 1.0,
+      "mean_err_m": 0.579
+    },
+    "autopilot": {
+      "label": "Physics Autopilot",
+      "size_kb": 0,
+      "windy_rate": 1.0,
+      "hard_windy_rate": 1.0,
+      "ekf_noisy_rate": 1.0,
+      "droneship_rate": 1.0,
+      "mean_err_m": 0.445
+    }
+  },
+  "checkpoints": [
+    {
+      "policy": "rl_ppo",
+      "run_id": "rl_landing_ppo",
+      "algorithm": "ppo",
+      "mode": "direct",
+      "pure_neural": true,
+      "installed": true,
+      "path": "C:\\Users\\gskne\\.gemini\\antigravity\\worktrees\\17aa0e3a-781b-46d8-8e4e-4d08e4fce47f\\swarm-p4-rl-zoo-ce3a740b\\models\\rl_landing_ppo",
+      "rel_path": "models/rl_landing_ppo",
+      "net_arch": [
+        64,
+        64
+      ],
+      "model_bytes": 169966,
+      "checkpoint_bytes": 175622,
+      "total_timesteps": 24576,
+      "mean_reward": 13.0098,
+      "landing_rate": 1.0,
+      "created_utc": "2026-12-31T06:05:41.085862+00:00"
+    },
+    {
+      "policy": "rl_sac",
+      "run_id": "rl_landing_sac",
+      "algorithm": "sac",
+      "mode": "direct",
+      "pure_neural": true,
+      "installed": true,
+      "path": "C:\\Users\\gskne\\.gemini\\antigravity\\worktrees\\17aa0e3a-781b-46d8-8e4e-4d08e4fce47f\\swarm-p4-rl-zoo-ce3a740b\\models\\rl_landing_sac",
+      "rel_path": "models/rl_landing_sac",
+      "net_arch": [
+        64,
+        64
+      ],
+      "model_bytes": 260810,
+      "checkpoint_bytes": 267365,
+      "total_timesteps": 4096,
+      "mean_reward": 230.2765,
+      "landing_rate": 1.0,
+      "created_utc": "2027-01-01T13:34:00.518673+00:00"
+    },
+    {
+      "policy": "rl_td3",
+      "run_id": "rl_landing_td3",
+      "algorithm": "td3",
+      "mode": "direct",
+      "pure_neural": true,
+      "installed": true,
+      "path": "C:\\Users\\gskne\\.gemini\\antigravity\\worktrees\\17aa0e3a-781b-46d8-8e4e-4d08e4fce47f\\swarm-p4-rl-zoo-ce3a740b\\models\\rl_landing_td3",
+      "rel_path": "models/rl_landing_td3",
+      "net_arch": [
+        64,
+        64
+      ],
+      "model_bytes": 275801,
+      "checkpoint_bytes": 282249,
+      "total_timesteps": 4096,
+      "mean_reward": 64.3171,
+      "landing_rate": 0.5,
+      "created_utc": "2027-01-01T12:58:57.499269+00:00"
+    }
+  ],
+  "scenarios": {
+    "windy_5000": {
+      "label": "Windy Held-Out (5000..5019)",
+      "eval_config": {
+        "seeds": [
+          5000,
+          5001,
+          5002,
+          5003,
+          5004,
+          5005,
+          5006,
+          5007,
+          5008,
+          5009,
+          5010,
+          5011,
+          5012,
+          5013,
+          5014,
+          5015,
+          5016,
+          5017,
+          5018,
+          5019
+        ],
+        "wind_speed_mps": 5.0,
+        "turbulence": 0.3
+      },
+      "results": {
+        "rl_ppo": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 229.58,
+          "mean_landing_error_m": 0.495,
+          "mean_touchdown_vz_mps": 0.094,
+          "mean_touchdown_tilt_deg": 1.43,
+          "mean_fuel_remaining_frac": 0.7137
+        },
+        "rl_sac": {
+          "episodes_count": 20,
+          "landing_rate": 0.9,
+          "mean_reward": 196.387,
+          "mean_landing_error_m": 0.567,
+          "mean_touchdown_vz_mps": 0.304,
+          "mean_touchdown_tilt_deg": 1.17,
+          "mean_fuel_remaining_frac": 0.7105
+        },
+        "rl_td3": {
+          "episodes_count": 20,
+          "landing_rate": 0.85,
+          "mean_reward": 178.988,
+          "mean_landing_error_m": 0.863,
+          "mean_touchdown_vz_mps": 0.736,
+          "mean_touchdown_tilt_deg": 1.38,
+          "mean_fuel_remaining_frac": 0.709
+        },
+        "gfold": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 226.434,
+          "mean_landing_error_m": 0.671,
+          "mean_touchdown_vz_mps": 0.156,
+          "mean_touchdown_tilt_deg": 1.05,
+          "mean_fuel_remaining_frac": 0.7224
+        },
+        "mpc": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 228.098,
+          "mean_landing_error_m": 0.579,
+          "mean_touchdown_vz_mps": 0.146,
+          "mean_touchdown_tilt_deg": 0.9,
+          "mean_fuel_remaining_frac": 0.7014
+        },
+        "autopilot": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 230.274,
+          "mean_landing_error_m": 0.445,
+          "mean_touchdown_vz_mps": 0.109,
+          "mean_touchdown_tilt_deg": 0.75,
+          "mean_fuel_remaining_frac": 0.697
+        }
+      }
+    },
+    "hard_windy_6000": {
+      "label": "Unseen Hard Windy (6000..6019)",
+      "eval_config": {
+        "seeds": [
+          6000,
+          6001,
+          6002,
+          6003,
+          6004,
+          6005,
+          6006,
+          6007,
+          6008,
+          6009,
+          6010,
+          6011,
+          6012,
+          6013,
+          6014,
+          6015,
+          6016,
+          6017,
+          6018,
+          6019
+        ],
+        "wind_speed_mps": 8.0,
+        "turbulence": 0.45
+      },
+      "results": {
+        "rl_ppo": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 228.041,
+          "mean_landing_error_m": 0.949,
+          "mean_touchdown_vz_mps": 0.095,
+          "mean_touchdown_tilt_deg": 1.17,
+          "mean_fuel_remaining_frac": 0.7141
+        },
+        "rl_sac": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 228.114,
+          "mean_landing_error_m": 0.747,
+          "mean_touchdown_vz_mps": 0.146,
+          "mean_touchdown_tilt_deg": 0.94,
+          "mean_fuel_remaining_frac": 0.7205
+        },
+        "rl_td3": {
+          "episodes_count": 20,
+          "landing_rate": 0.8,
+          "mean_reward": 169.319,
+          "mean_landing_error_m": 0.963,
+          "mean_touchdown_vz_mps": 0.509,
+          "mean_touchdown_tilt_deg": 1.18,
+          "mean_fuel_remaining_frac": 0.707
+        },
+        "gfold": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 229.143,
+          "mean_landing_error_m": 0.567,
+          "mean_touchdown_vz_mps": 0.138,
+          "mean_touchdown_tilt_deg": 1.03,
+          "mean_fuel_remaining_frac": 0.7337
+        },
+        "mpc": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 230.326,
+          "mean_landing_error_m": 0.532,
+          "mean_touchdown_vz_mps": 0.134,
+          "mean_touchdown_tilt_deg": 0.76,
+          "mean_fuel_remaining_frac": 0.7094
+        },
+        "autopilot": {
+          "episodes_count": 20,
+          "landing_rate": 1.0,
+          "mean_reward": 233.287,
+          "mean_landing_error_m": 0.398,
+          "mean_touchdown_vz_mps": 0.049,
+          "mean_touchdown_tilt_deg": 0.58,
+          "mean_fuel_remaining_frac": 0.7039
+        }
+      }
+    },
+    "ekf_noisy_6000": {
+      "label": "EKF Sensor-Noisy (6000..6009)",
+      "eval_config": {
+        "seeds": [
+          6000,
+          6001,
+          6002,
+          6003,
+          6004,
+          6005,
+          6006,
+          6007,
+          6008,
+          6009
+        ],
+        "wind_speed_mps": 5.5,
+        "turbulence": 0.35,
+        "sensor_noise": true,
+        "use_ekf": true
+      },
+      "results": {
+        "rl_ppo": {
+          "episodes_count": 10,
+          "landing_rate": 0.9,
+          "mean_reward": 196.678,
+          "mean_landing_error_m": 0.781,
+          "mean_touchdown_vz_mps": 0.255,
+          "mean_touchdown_tilt_deg": 2.58,
+          "mean_fuel_remaining_frac": 0.7353
+        },
+        "rl_sac": {
+          "episodes_count": 10,
+          "landing_rate": 1.0,
+          "mean_reward": 228.655,
+          "mean_landing_error_m": 0.71,
+          "mean_touchdown_vz_mps": 4.548,
+          "mean_touchdown_tilt_deg": 2.23,
+          "mean_fuel_remaining_frac": 0.7349
+        },
+        "rl_td3": {
+          "episodes_count": 10,
+          "landing_rate": 0.8,
+          "mean_reward": 167.922,
+          "mean_landing_error_m": 2.927,
+          "mean_touchdown_vz_mps": 0.51,
+          "mean_touchdown_tilt_deg": 3.94,
+          "mean_fuel_remaining_frac": 0.7018
+        },
+        "gfold": {
+          "episodes_count": 10,
+          "landing_rate": 0.9,
+          "mean_reward": 196.248,
+          "mean_landing_error_m": 0.624,
+          "mean_touchdown_vz_mps": 0.679,
+          "mean_touchdown_tilt_deg": 1.77,
+          "mean_fuel_remaining_frac": 0.7471
+        },
+        "mpc": {
+          "episodes_count": 10,
+          "landing_rate": 0.9,
+          "mean_reward": 196.867,
+          "mean_landing_error_m": 0.567,
+          "mean_touchdown_vz_mps": 0.502,
+          "mean_touchdown_tilt_deg": 2.13,
+          "mean_fuel_remaining_frac": 0.72
+        },
+        "autopilot": {
+          "episodes_count": 10,
+          "landing_rate": 1.0,
+          "mean_reward": 230.623,
+          "mean_landing_error_m": 0.47,
+          "mean_touchdown_vz_mps": 0.289,
+          "mean_touchdown_tilt_deg": 2.31,
+          "mean_fuel_remaining_frac": 0.7158
+        }
+      }
+    },
+    "droneship_6000": {
+      "label": "Offshore Droneship ASDS (6000..6009)",
+      "eval_config": {
+        "seeds": [
+          6000,
+          6001,
+          6002,
+          6003,
+          6004,
+          6005,
+          6006,
+          6007,
+          6008,
+          6009
+        ],
+        "wind_speed_mps": 5.5,
+        "turbulence": 0.3,
+        "pad_mode": "droneship"
+      },
+      "results": {
+        "rl_ppo": {
+          "episodes_count": 10,
+          "landing_rate": 0.9,
+          "mean_reward": 196.464,
+          "mean_landing_error_m": 0.938,
+          "mean_touchdown_vz_mps": 0.371,
+          "mean_touchdown_tilt_deg": 2.57,
+          "mean_fuel_remaining_frac": 0.7319
+        },
+        "rl_sac": {
+          "episodes_count": 10,
+          "landing_rate": 0.7,
+          "mean_reward": 134.444,
+          "mean_landing_error_m": 0.851,
+          "mean_touchdown_vz_mps": 0.363,
+          "mean_touchdown_tilt_deg": 3.07,
+          "mean_fuel_remaining_frac": 0.7308
+        },
+        "rl_td3": {
+          "episodes_count": 10,
+          "landing_rate": 1.0,
+          "mean_reward": 225.274,
+          "mean_landing_error_m": 1.137,
+          "mean_touchdown_vz_mps": 0.148,
+          "mean_touchdown_tilt_deg": 2.87,
+          "mean_fuel_remaining_frac": 0.7171
+        },
+        "gfold": {
+          "episodes_count": 10,
+          "landing_rate": 1.0,
+          "mean_reward": 228.121,
+          "mean_landing_error_m": 0.657,
+          "mean_touchdown_vz_mps": 0.253,
+          "mean_touchdown_tilt_deg": 2.94,
+          "mean_fuel_remaining_frac": 0.7459
+        },
+        "mpc": {
+          "episodes_count": 10,
+          "landing_rate": 1.0,
+          "mean_reward": 230.366,
+          "mean_landing_error_m": 0.545,
+          "mean_touchdown_vz_mps": 0.324,
+          "mean_touchdown_tilt_deg": 2.75,
+          "mean_fuel_remaining_frac": 0.7205
+        },
+        "autopilot": {
+          "episodes_count": 10,
+          "landing_rate": 1.0,
+          "mean_reward": 230.4,
+          "mean_landing_error_m": 0.654,
+          "mean_touchdown_vz_mps": 0.237,
+          "mean_touchdown_tilt_deg": 2.99,
+          "mean_fuel_remaining_frac": 0.7145
+        }
+      }
+    }
+  },
+  "ood_stress": {
+    "seeds": [
+      7000,
+      7001,
+      7002,
+      7003,
+      7004
+    ],
+    "wind_levels_mps": [
+      0.0,
+      4.0,
+      8.0,
+      12.0,
+      16.0
+    ],
+    "wind_sweep": {
+      "rl_ppo": [
+        {
+          "wind_mps": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.916,
+          "mean_fuel_remaining_frac": 0.6721
+        },
+        {
+          "wind_mps": 4.0,
+          "landing_rate": 0.8,
+          "mean_landing_error_m": 0.689,
+          "mean_fuel_remaining_frac": 0.7042
+        },
+        {
+          "wind_mps": 8.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.932,
+          "mean_fuel_remaining_frac": 0.7061
+        },
+        {
+          "wind_mps": 12.0,
+          "landing_rate": 0.8,
+          "mean_landing_error_m": 1.811,
+          "mean_fuel_remaining_frac": 0.6678
+        },
+        {
+          "wind_mps": 16.0,
+          "landing_rate": 0.6,
+          "mean_landing_error_m": 7.77,
+          "mean_fuel_remaining_frac": 0.6074
+        }
+      ],
+      "rl_sac": [
+        {
+          "wind_mps": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.644,
+          "mean_fuel_remaining_frac": 0.6989
+        },
+        {
+          "wind_mps": 4.0,
+          "landing_rate": 0.8,
+          "mean_landing_error_m": 0.6,
+          "mean_fuel_remaining_frac": 0.6967
+        },
+        {
+          "wind_mps": 8.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.712,
+          "mean_fuel_remaining_frac": 0.6923
+        },
+        {
+          "wind_mps": 12.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 1.426,
+          "mean_fuel_remaining_frac": 0.6849
+        },
+        {
+          "wind_mps": 16.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 2.583,
+          "mean_fuel_remaining_frac": 0.6087
+        }
+      ],
+      "rl_td3": [
+        {
+          "wind_mps": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.869,
+          "mean_fuel_remaining_frac": 0.6808
+        },
+        {
+          "wind_mps": 4.0,
+          "landing_rate": 0.6,
+          "mean_landing_error_m": 1.218,
+          "mean_fuel_remaining_frac": 0.6946
+        },
+        {
+          "wind_mps": 8.0,
+          "landing_rate": 0.8,
+          "mean_landing_error_m": 1.146,
+          "mean_fuel_remaining_frac": 0.6928
+        },
+        {
+          "wind_mps": 12.0,
+          "landing_rate": 0.8,
+          "mean_landing_error_m": 1.717,
+          "mean_fuel_remaining_frac": 0.6399
+        },
+        {
+          "wind_mps": 16.0,
+          "landing_rate": 0.0,
+          "mean_landing_error_m": 8.464,
+          "mean_fuel_remaining_frac": 0.7421
+        }
+      ],
+      "gfold": [
+        {
+          "wind_mps": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.782,
+          "mean_fuel_remaining_frac": 0.7038
+        },
+        {
+          "wind_mps": 4.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.761,
+          "mean_fuel_remaining_frac": 0.7054
+        },
+        {
+          "wind_mps": 8.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.706,
+          "mean_fuel_remaining_frac": 0.7054
+        },
+        {
+          "wind_mps": 12.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.975,
+          "mean_fuel_remaining_frac": 0.7061
+        },
+        {
+          "wind_mps": 16.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 1.506,
+          "mean_fuel_remaining_frac": 0.7048
+        }
+      ],
+      "mpc": [
+        {
+          "wind_mps": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.641,
+          "mean_fuel_remaining_frac": 0.6842
+        },
+        {
+          "wind_mps": 4.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.705,
+          "mean_fuel_remaining_frac": 0.6861
+        },
+        {
+          "wind_mps": 8.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.775,
+          "mean_fuel_remaining_frac": 0.6865
+        },
+        {
+          "wind_mps": 12.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 1.056,
+          "mean_fuel_remaining_frac": 0.6854
+        },
+        {
+          "wind_mps": 16.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 1.331,
+          "mean_fuel_remaining_frac": 0.6438
+        }
+      ],
+      "autopilot": [
+        {
+          "wind_mps": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.634,
+          "mean_fuel_remaining_frac": 0.6812
+        },
+        {
+          "wind_mps": 4.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.624,
+          "mean_fuel_remaining_frac": 0.6813
+        },
+        {
+          "wind_mps": 8.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.637,
+          "mean_fuel_remaining_frac": 0.6813
+        },
+        {
+          "wind_mps": 12.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.983,
+          "mean_fuel_remaining_frac": 0.6801
+        },
+        {
+          "wind_mps": 16.0,
+          "landing_rate": 0.4,
+          "mean_landing_error_m": 1.418,
+          "mean_fuel_remaining_frac": 0.5503
+        }
+      ]
+    },
+    "tilt_levels_deg": [
+      0.0,
+      10.0,
+      20.0,
+      30.0
+    ],
+    "tilt_sweep": {
+      "rl_ppo": [
+        {
+          "tilt_deg": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.588
+        },
+        {
+          "tilt_deg": 10.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.782
+        },
+        {
+          "tilt_deg": 20.0,
+          "landing_rate": 0.6,
+          "mean_landing_error_m": 2.165
+        },
+        {
+          "tilt_deg": 30.0,
+          "landing_rate": 0.6,
+          "mean_landing_error_m": 1.675
+        }
+      ],
+      "rl_sac": [
+        {
+          "tilt_deg": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.431
+        },
+        {
+          "tilt_deg": 10.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.568
+        },
+        {
+          "tilt_deg": 20.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.618
+        },
+        {
+          "tilt_deg": 30.0,
+          "landing_rate": 0.6,
+          "mean_landing_error_m": 2.403
+        }
+      ],
+      "rl_td3": [
+        {
+          "tilt_deg": 0.0,
+          "landing_rate": 0.8,
+          "mean_landing_error_m": 0.84
+        },
+        {
+          "tilt_deg": 10.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 1.009
+        },
+        {
+          "tilt_deg": 20.0,
+          "landing_rate": 0.8,
+          "mean_landing_error_m": 2.279
+        },
+        {
+          "tilt_deg": 30.0,
+          "landing_rate": 0.8,
+          "mean_landing_error_m": 4.295
+        }
+      ],
+      "gfold": [
+        {
+          "tilt_deg": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.54
+        },
+        {
+          "tilt_deg": 10.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.64
+        },
+        {
+          "tilt_deg": 20.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.676
+        },
+        {
+          "tilt_deg": 30.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.578
+        }
+      ],
+      "mpc": [
+        {
+          "tilt_deg": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.499
+        },
+        {
+          "tilt_deg": 10.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.644
+        },
+        {
+          "tilt_deg": 20.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.693
+        },
+        {
+          "tilt_deg": 30.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.746
+        }
+      ],
+      "autopilot": [
+        {
+          "tilt_deg": 0.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.467
+        },
+        {
+          "tilt_deg": 10.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.641
+        },
+        {
+          "tilt_deg": 20.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.601
+        },
+        {
+          "tilt_deg": 30.0,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.503
+        }
+      ]
+    },
+    "planets": [
+      "earth",
+      "mars",
+      "moon"
+    ],
+    "gravity_transfer": {
+      "rl_ppo": [
+        {
+          "planet": "earth",
+          "gravity_mps2": 9.80665,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.603,
+          "mean_fuel_remaining_frac": 0.7222
+        },
+        {
+          "planet": "mars",
+          "gravity_mps2": 3.72076,
+          "landing_rate": 0.0,
+          "mean_landing_error_m": 10.585,
+          "mean_fuel_remaining_frac": 0.7132
+        },
+        {
+          "planet": "moon",
+          "gravity_mps2": 1.625,
+          "landing_rate": 0.2,
+          "mean_landing_error_m": 8.726,
+          "mean_fuel_remaining_frac": 0.7656
+        }
+      ],
+      "rl_sac": [
+        {
+          "planet": "earth",
+          "gravity_mps2": 9.80665,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.57,
+          "mean_fuel_remaining_frac": 0.7027
+        },
+        {
+          "planet": "mars",
+          "gravity_mps2": 3.72076,
+          "landing_rate": 0.0,
+          "mean_landing_error_m": 1.706,
+          "mean_fuel_remaining_frac": 0.705
+        },
+        {
+          "planet": "moon",
+          "gravity_mps2": 1.625,
+          "landing_rate": 0.0,
+          "mean_landing_error_m": 7.641,
+          "mean_fuel_remaining_frac": 0.7866
+        }
+      ],
+      "rl_td3": [
+        {
+          "planet": "earth",
+          "gravity_mps2": 9.80665,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.911,
+          "mean_fuel_remaining_frac": 0.6611
+        },
+        {
+          "planet": "mars",
+          "gravity_mps2": 3.72076,
+          "landing_rate": 0.0,
+          "mean_landing_error_m": 3.906,
+          "mean_fuel_remaining_frac": 0.699
+        },
+        {
+          "planet": "moon",
+          "gravity_mps2": 1.625,
+          "landing_rate": 0.0,
+          "mean_landing_error_m": 42.251,
+          "mean_fuel_remaining_frac": 0.7516
+        }
+      ],
+      "gfold": [
+        {
+          "planet": "earth",
+          "gravity_mps2": 9.80665,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.694,
+          "mean_fuel_remaining_frac": 0.7216
+        },
+        {
+          "planet": "mars",
+          "gravity_mps2": 3.72076,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.173,
+          "mean_fuel_remaining_frac": 0.7662
+        },
+        {
+          "planet": "moon",
+          "gravity_mps2": 1.625,
+          "landing_rate": 0.0,
+          "mean_landing_error_m": 1.805,
+          "mean_fuel_remaining_frac": 0.779
+        }
+      ],
+      "mpc": [
+        {
+          "planet": "earth",
+          "gravity_mps2": 9.80665,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.624,
+          "mean_fuel_remaining_frac": 0.7011
+        },
+        {
+          "planet": "mars",
+          "gravity_mps2": 3.72076,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.215,
+          "mean_fuel_remaining_frac": 0.7644
+        },
+        {
+          "planet": "moon",
+          "gravity_mps2": 1.625,
+          "landing_rate": 0.2,
+          "mean_landing_error_m": 1.962,
+          "mean_fuel_remaining_frac": 0.7782
+        }
+      ],
+      "autopilot": [
+        {
+          "planet": "earth",
+          "gravity_mps2": 9.80665,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.427,
+          "mean_fuel_remaining_frac": 0.6951
+        },
+        {
+          "planet": "mars",
+          "gravity_mps2": 3.72076,
+          "landing_rate": 1.0,
+          "mean_landing_error_m": 0.191,
+          "mean_fuel_remaining_frac": 0.765
+        },
+        {
+          "planet": "moon",
+          "gravity_mps2": 1.625,
+          "landing_rate": 0.4,
+          "mean_landing_error_m": 1.929,
+          "mean_fuel_remaining_frac": 0.7793
+        }
+      ]
+    }
+  },
+  "policy_names": [
+    "rl_ppo",
+    "rl_sac",
+    "rl_td3",
+    "gfold",
+    "mpc",
+    "autopilot"
+  ],
+  "ood_sweeps": {
+    "wind": {
+      "x_labels": [
+        "0 m/s",
+        "4 m/s",
+        "8 m/s",
+        "12 m/s",
+        "16 m/s"
+      ],
+      "curves": {
+        "rl_ppo": [
+          100.0,
+          80.0,
+          100.0,
+          80.0,
+          60.0
+        ],
+        "rl_sac": [
+          100.0,
+          80.0,
+          100.0,
+          100.0,
+          100.0
+        ],
+        "rl_td3": [
+          100.0,
+          60.0,
+          80.0,
+          80.0,
+          0.0
+        ],
+        "gfold": [
+          100.0,
+          100.0,
+          100.0,
+          100.0,
+          100.0
+        ],
+        "mpc": [
+          100.0,
+          100.0,
+          100.0,
+          100.0,
+          100.0
+        ],
+        "autopilot": [
+          100.0,
+          100.0,
+          100.0,
+          100.0,
+          40.0
+        ]
+      }
+    },
+    "tilt": {
+      "x_labels": [
+        "0\u00b0",
+        "10\u00b0",
+        "20\u00b0",
+        "30\u00b0"
+      ],
+      "curves": {
+        "rl_ppo": [
+          100.0,
+          100.0,
+          60.0,
+          60.0
+        ],
+        "rl_sac": [
+          100.0,
+          100.0,
+          100.0,
+          60.0
+        ],
+        "rl_td3": [
+          80.0,
+          100.0,
+          80.0,
+          80.0
+        ],
+        "gfold": [
+          100.0,
+          100.0,
+          100.0,
+          100.0
+        ],
+        "mpc": [
+          100.0,
+          100.0,
+          100.0,
+          100.0
+        ],
+        "autopilot": [
+          100.0,
+          100.0,
+          100.0,
+          100.0
+        ]
+      }
+    },
+    "gravity": {
+      "x_labels": [
+        "Earth (9.81)",
+        "Mars (3.72)",
+        "Moon (1.62)"
+      ],
+      "curves": {
+        "rl_ppo": [
+          100.0,
+          0.0,
+          20.0
+        ],
+        "rl_sac": [
+          100.0,
+          0.0,
+          0.0
+        ],
+        "rl_td3": [
+          100.0,
+          0.0,
+          0.0
+        ],
+        "gfold": [
+          100.0,
+          100.0,
+          0.0
+        ],
+        "mpc": [
+          100.0,
+          100.0,
+          20.0
+        ],
+        "autopilot": [
+          100.0,
+          100.0,
+          40.0
+        ]
+      }
+    }
+  },
+  "source": "measured_mujoco_zoo"
+}

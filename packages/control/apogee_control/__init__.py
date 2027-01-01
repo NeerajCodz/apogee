@@ -1,5 +1,11 @@
 """APOGEE modular control, RL training, and live simulation server package."""
 
+from apogee_control.policy_xray import (
+    ACTION_LABELS,
+    OBS_LABELS,
+    PHYSICAL_GROUPS,
+    inspect_policy_step,
+)
 from apogee_control.realistic_controller import (
     ACTION_DIM,
     OBS_DIM,
@@ -23,6 +29,18 @@ from apogee_control.realistic_train import (
     load_realistic_policy,
     train_realistic,
 )
+from apogee_control.rl_zoo import (
+    ZOO_BENCHMARK_RELPATH,
+    ZOO_MODEL_SUBDIRS,
+    canonical_zoo_name,
+    find_zoo_checkpoint,
+    is_zoo_policy,
+    list_zoo_checkpoints,
+    load_zoo_benchmark,
+    load_zoo_policy,
+    run_rl_zoo_benchmark,
+    train_zoo_offpolicy,
+)
 from apogee_control.server import (
     SCENARIO_PRESETS,
     SERVER_VERSION,
@@ -40,12 +58,17 @@ from apogee_control.server import (
 
 __all__ = [
     "ACTION_DIM",
+    "ACTION_LABELS",
     "BUNDLED_RL_MODEL_RELPATH",
     "OBS_DIM",
+    "OBS_LABELS",
+    "PHYSICAL_GROUPS",
     "REALISTIC_ENV_ID",
     "SCENARIO_PRESETS",
     "SERVER_VERSION",
     "SUPPORTED_SENSOR_FAULTS",
+    "ZOO_BENCHMARK_RELPATH",
+    "ZOO_MODEL_SUBDIRS",
     "ApogeeStudioServer",
     "AutopilotGains",
     "RealisticAutopilot",
@@ -54,6 +77,7 @@ __all__ = [
     "SimSessionManager",
     "TrainingJobManager",
     "VehicleControllerParams",
+    "canonical_zoo_name",
     "compute_flight_forensics",
     "compute_guidance_trajectory",
     "compute_vehicle_design",
@@ -62,12 +86,20 @@ __all__ = [
     "estimate_transverse_inertia",
     "evaluate_policy_on_env",
     "find_bundled_checkpoint",
+    "find_zoo_checkpoint",
+    "inspect_policy_step",
+    "is_zoo_policy",
     "list_realistic_checkpoints",
     "list_scenarios",
+    "list_zoo_checkpoints",
     "load_realistic_config",
     "load_realistic_policy",
+    "load_zoo_benchmark",
+    "load_zoo_policy",
     "map_thrust_to_throttle_cmd",
     "quat_to_rotmat",
+    "run_rl_zoo_benchmark",
     "tilt_angle_rad",
     "train_realistic",
+    "train_zoo_offpolicy",
 ]

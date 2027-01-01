@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOGEE · Orbital Staging, Mechazilla Catch Tower &amp; Dual-Booster Mission Center</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.js",
+        "@apogee/ui": "./ui/index.js",
+        "@apogee/ui/": "./ui/"
+      }
+    }
+  </script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="currentColor" d="M2 34 19 3h3l16 31h-7L20 13 9 34Z"/>
+        <path fill="#ff7a3d" d="m14 34 6-12 6 12-6-3Z"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">APOGEE</span>
+        <span class="brand-sub">TOWER &amp; ORBITAL STAGING</span>
+      </div>
+    </div>
+
+    <nav class="app-switcher" aria-label="APOGEE Applications">
+      <a class="nav-pill" data-app="apogee" href="/apogee/">APOGEE</a>
+      <a class="nav-pill active" data-app="launch-tower" href="/launch-tower/">Tower &amp; Launch</a>
+      <a class="nav-pill" data-app="policy-xray" href="/policy-xray/">Policy X-Ray</a>
+      <a class="nav-pill" data-app="vehicle-lab" href="/vehicle-lab/">Vehicle Lab</a>
+      <a class="nav-pill" data-app="flight-forensics" href="/flight-forensics/">Forensics</a>
+      <a class="nav-pill" data-app="fleet-arena" href="/fleet-arena/">Fleet Arena</a>
+      <a class="nav-pill" data-app="mission-planner" href="/mission-planner/">Planner</a>
+      <a class="nav-pill" data-app="wind-tunnel" href="/wind-tunnel/">Wind Tunnel</a>
+      <a class="nav-pill" data-app="rl-lab" href="/rl-lab/">RL Lab</a>
+      <a class="nav-pill" data-app="viewer" href="/viewer/">Replay</a>
+    </nav>
+
+    <div class="header-actions">
+      <span id="backend-badge" class="status-pill offline">
+        <span class="dot"></span>
+        <span id="backend-label">Client Mission Engine</span>
+      </span>
+      <button id="btn-run-top" class="btn-primary">Execute Mission</button>
+    </div>
+  </header>
+
+  <main class="tower-grid">
+    <!-- Left Column: 3-Mode Mission Center Controls -->
+    <aside class="panel panel-left" aria-label="Launch Tower Mission Controls">
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>MISSION MODE</h2>
+          <span id="outcome-chip" class="outcome-chip nominal">READY</span>
+        </div>
+        <div class="mode-selector" role="tablist" aria-label="Mission Modes">
+          <button class="mode-card" data-mode="orbital" role="tab" aria-selected="false">
+            <span class="mode-kicker">MODE 1 · 6-PHASE</span>
+            <strong>Full Orbital Mission</strong>
+            <small>OLM Liftoff → Stage 2 Sep → Flip → Entry → Land</small>
+          </button>
+          <button class="mode-card active" data-mode="catch" role="tab" aria-selected="true">
+            <span class="mode-kicker">MODE 2 · MECHAZILLA</span>
+            <strong>Mechazilla Catch</strong>
+            <small>32m Lattice Tower · Articulated Chopsticks z=16m</small>
+          </button>
+          <button class="mode-card" data-mode="dual" role="tab" aria-selected="false">
+            <span class="mode-kicker">MODE 3 · FALCON HEAVY</span>
+            <strong>Dual-Booster Sync</strong>
+            <small>Twin Boosters LZ-1 &amp; LZ-2 · Plume Cross-Wash</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>PLAYBACK &amp; FLIGHT CONFIG</h2>
+        </div>
+        <div class="transport-row">
+          <button id="btn-play" class="btn-primary">Pause</button>
+          <button id="btn-restart" class="btn-secondary">Replay</button>
+          <button id="btn-recompute" class="btn-secondary">Re-Run</button>
+        </div>
+
+        <div class="field" style="margin-top:9px">
+          <label for="sel-propellant">Propellant Chemistry</label>
+          <select id="sel-propellant">
+            <option value="methalox" selected>LOX / CH4 (Methalox · Blue-Violet Plume)</option>
+            <option value="kerolox">LOX / RP-1 (Kerolox · Amber Plume)</option>
+          </select>
+        </div>
+
+        <div class="two-col">
+          <div class="field">
+            <label for="sel-material">Airframe Alloy</label>
+            <select id="sel-material">
+              <option value="steel_304l" selected>304L Steel</option>
+              <option value="al_li_2195">Al-Li 2195</option>
+              <option value="carbon_composite">Carbon</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sel-target">Orbital Target</label>
+            <select id="sel-target">
+              <option value="rtls" selected>RTLS Pad</option>
+              <option value="droneship">ASDS Barge</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="slider-field">
+          <div class="slider-top"><label for="sl-wind">Crosswind Speed</label><output id="out-wind">5.5 m/s</output></div>
+          <input id="sl-wind" type="range" min="0" max="16" step="0.5" value="5.5">
+        </div>
+
+        <div class="field">
+          <label for="inp-seed">Mission Seed</label>
+          <input id="inp-seed" type="number" min="1" max="99999" value="42">
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>CAMERA &amp; LIGHTING</h2>
+          <span id="cam-label" class="mono-dim">DIRECTOR</span>
+        </div>
+        <div class="cam-grid">
+          <button class="cam-btn active" data-cam="director">Director</button>
+          <button class="cam-btn" data-cam="tower">Tower</button>
+          <button class="cam-btn" data-cam="chase">Chase</button>
+          <button class="cam-btn" data-cam="wide">Wide</button>
+        </div>
+        <div class="tod-row" role="group" aria-label="Time of Day">
+          <button class="tod-btn" data-tod="day">Day</button>
+          <button class="tod-btn active" data-tod="golden">Golden Hour</button>
+          <button class="tod-btn" data-tod="night">Night Lights</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: 3D Launch Tower & Orbital Staging Viewport -->
+    <section class="viewport-col" aria-label="3D Launch Tower Viewport">
+      <div class="viewport-stage">
+        <div id="viewport" role="img" aria-label="3D Orbital Staging, Mechazilla Catch Tower and Dual-Booster Viewport"></div>
+
+        <!-- Top-left HUD -->
+        <div class="hud-top-left">
+          <div class="hud-card">
+            <div id="hud-mode-eyebrow" class="hud-eyebrow">MECHAZILLA ARTICULATED CATCH TOWER</div>
+            <div id="hud-time" class="hud-big">T+ 00.00 s</div>
+            <div class="hud-meta">
+              <span id="hud-status-line">CHOPSTICKS ARMED · Z=16.0m</span>
+              <span>·</span>
+              <span id="hud-fps">60 FPS</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top-right PFD Strip -->
+        <div class="hud-top-right">
+          <div class="pfd-pill"><span class="k" id="pfd-k1">ALT AGL</span><strong id="pfd-v1">0.0 m</strong></div>
+          <div class="pfd-pill"><span class="k" id="pfd-k2">SPEED</span><strong id="pfd-v2">0.0 m/s</strong></div>
+          <div class="pfd-pill"><span class="k" id="pfd-k3">PIN LOAD</span><strong id="pfd-v3">0.0 kN</strong></div>
+          <div class="pfd-pill"><span class="k" id="pfd-k4">ARM GAP</span><strong id="pfd-v4">3.60 m</strong></div>
+        </div>
+
+        <!-- 6-Phase Mission Stepper (visible in Orbital mode) -->
+        <div id="phase-stepper" class="phase-stepper" hidden>
+          <div class="step" data-phase="ascent"><span>1</span>ASCENT</div>
+          <div class="step" data-phase="stage_sep"><span>2</span>SEP</div>
+          <div class="step" data-phase="flip_boostback"><span>3</span>FLIP</div>
+          <div class="step" data-phase="coast"><span>4</span>COAST</div>
+          <div class="step" data-phase="entry_burn"><span>5</span>ENTRY</div>
+          <div class="step" data-phase="landing_burn"><span>6</span>LAND</div>
+        </div>
+
+        <!-- Dramatic Event Banner (CAUGHT! / STAGE 2 SEP! / DUAL TOUCHDOWN!) -->
+        <div id="event-banner" class="event-banner" hidden>CAUGHT!</div>
+      </div>
+
+      <!-- Bottom Playback Scrubber -->
+      <div class="scrubber-dock">
+        <div class="scrubber-meta">
+          <span id="scrub-source" class="mono-dim">Mechazilla Catch Trajectory</span>
+          <span id="scrub-frame" class="mono-dim">0 / 0 samples</span>
+          <label class="speed-select">
+            <span>Rate</span>
+            <select id="sim-speed">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="2">2.0×</option>
+            </select>
+          </label>
+        </div>
+        <input id="scrubber" type="range" min="0" max="1000" value="0" aria-label="Mission timeline scrubber">
+      </div>
+    </section>
+
+    <!-- Right Column: Live Engineering Telemetry -->
+    <aside class="panel panel-right" aria-label="Mission Telemetry">
+      <!-- Panel A: Catch Tower Diagnostics -->
+      <div id="panel-catch" class="panel-section">
+        <div class="section-head">
+          <h2>MECHAZILLA CHOPSTICKS</h2>
+          <span id="catch-lock-chip" class="mono-dim">TRACKING</span>
+        </div>
+        <div class="load-bars">
+          <div class="load-row">
+            <div class="load-top"><span>PIN LOAD (LIMIT 450 kN)</span><b id="t-pin-load">0.0 kN</b></div>
+            <div class="bar-track"><div id="bar-pin-load" class="bar-fill cyan" style="width:0%"></div></div>
+          </div>
+          <div class="load-row">
+            <div class="load-top"><span>CHOPSTICK CLOSURE</span><b id="t-arm-gap">3.60 m</b></div>
+            <div class="bar-track"><div id="bar-arm-close" class="bar-fill amber" style="width:15%"></div></div>
+          </div>
+        </div>
+        <div class="telem-grid">
+          <div class="telem-cell"><span>ARM HEIGHT</span><b id="t-arm-h">16.0 m</b></div>
+          <div class="telem-cell"><span>OPEN ANGLE</span><b id="t-arm-ang">37.2°</b></div>
+          <div class="telem-cell"><span>PEAK PIN LOAD</span><b id="t-peak-pin">0.0 kN</b></div>
+          <div class="telem-cell"><span>FINAL ERR</span><b id="t-catch-err">0.00 m</b></div>
+        </div>
+      </div>
+
+      <!-- Panel B: Full Orbital Mission Diagnostics -->
+      <div id="panel-orbital" class="panel-section" hidden>
+        <div class="section-head">
+          <h2>ORBITAL STAGE SEPARATION</h2>
+          <span id="s2-status-chip" class="mono-dim">MATED</span>
+        </div>
+        <div class="telem-grid">
+          <div class="telem-cell"><span>STAGE 1 ALT</span><b id="t-s1-alt">0.0 m</b></div>
+          <div class="telem-cell"><span>STAGE 2 ALT</span><b id="t-s2-alt">8.2 m</b></div>
+          <div class="telem-cell"><span>STAGE 2 VAC THR</span><b id="t-s2-thr">0 kN</b></div>
+          <div class="telem-cell"><span>S2 APOGEE</span><b id="t-s2-apo">212 km</b></div>
+          <div class="telem-cell"><span>MAX-Q DYN PRESS</span><b id="t-maxq">0.0 kPa</b></div>
+          <div class="telem-cell"><span>PEAK HULL TEMP</span><b id="t-hull-temp">300 K</b></div>
+        </div>
+      </div>
+
+      <!-- Panel C: Dual-Booster Synchronized HUD -->
+      <div id="panel-dual" class="panel-section" hidden>
+        <div class="section-head">
+          <h2>DUAL-BOOSTER SYNC HUD</h2>
+          <span id="dual-sync-chip" class="mono-dim">ΔT 0.00 s</span>
+        </div>
+        <div class="dual-columns">
+          <div class="booster-box">
+            <div class="booster-title cyan">BOOSTER A · LZ-1</div>
+            <div class="b-stat"><span>ALT</span><b id="t-a-alt">0.0 m</b></div>
+            <div class="b-stat"><span>V_Z</span><b id="t-a-vz">0.0 m/s</b></div>
+            <div class="b-stat"><span>ERR</span><b id="t-a-err">0.00 m</b></div>
+            <div class="b-stat"><span>STATE</span><b id="t-a-state">FLIGHT</b></div>
+          </div>
+          <div class="booster-box">
+            <div class="booster-title amber">BOOSTER B · LZ-2</div>
+            <div class="b-stat"><span>ALT</span><b id="t-b-alt">0.0 m</b></div>
+            <div class="b-stat"><span>V_Z</span><b id="t-b-vz">0.0 m/s</b></div>
+            <div class="b-stat"><span>ERR</span><b id="t-b-err">0.00 m</b></div>
+            <div class="b-stat"><span>STATE</span><b id="t-b-state">FLIGHT</b></div>
+          </div>
+        </div>
+        <div class="telem-grid" style="margin-top:8px">
+          <div class="telem-cell"><span>SEPARATION</span><b id="t-sep-m">28.0 m</b></div>
+          <div class="telem-cell"><span>CROSS-WASH</span><b id="t-crosswash">0 N</b></div>
+          <div class="telem-cell"><span>MIN SEP</span><b id="t-min-sep">27.5 m</b></div>
+          <div class="telem-cell"><span>BOTH LANDED</span><b id="t-both-ok">YES</b></div>
+        </div>
+      </div>
+
+      <!-- Common Vehicle Telemetry -->
+      <div class="panel-section">
+        <div class="section-head">
+          <h2>PRIMARY VEHICLE STATE</h2>
+          <span id="t-fuel-pct" class="mono-dim">100% FUEL</span>
+        </div>
+        <div class="telem-grid">
+          <div class="telem-cell"><span>THRUST</span><b id="t-thrust">0.0 kN</b></div>
+          <div class="telem-cell"><span>G-LOAD</span><b id="t-gload">1.00 g</b></div>
+          <div class="telem-cell"><span>MASS</span><b id="t-mass">0 kg</b></div>
+          <div class="telem-cell"><span>NOZZLE TEMP</span><b id="t-noz-temp">300 K</b></div>
+        </div>
+      </div>
+
+      <!-- Live Sparklines -->
+      <div class="panel-section charts-stack">
+        <div class="section-head">
+          <h2>MISSION TELEMETRY CURVES</h2>
+        </div>
+        <div class="chart-card">
+          <div class="chart-head">
+            <span id="chart1-title">ALTITUDE PROFILE (m)</span>
+            <span class="mono-dim" id="chart1-max">MAX 0m</span>
+          </div>
+          <svg id="spark-primary" class="sparkline" viewBox="0 0 280 68" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="chart-card">
+          <div class="chart-head">
+            <span id="chart2-title">PIN LOAD / THRUST</span>
+            <span class="mono-dim" id="chart2-max">PEAK 0</span>
+          </div>
+          <svg id="spark-secondary" class="sparkline" viewBox="0 0 280 68" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

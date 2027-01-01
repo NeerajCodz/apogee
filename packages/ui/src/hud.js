@@ -587,10 +587,11 @@ export function renderSaliencyHeatmap(svgEl, jacobian = [], labels = DEFAULT_OBS
 
   const cells = [];
   for (let c = 0; c < cols; c++) {
-    const lbl = labels[c] ?? `s${c}`;
+    const rawLbl = labels[c] ?? DEFAULT_OBS_SHORT[c] ?? `s${c}`;
+    const lbl = rawLbl.length > 3 ? (DEFAULT_OBS_SHORT[c] ?? rawLbl.slice(0, 3)) : rawLbl;
     const cx = gridX + c * cellW + cellW * 0.5;
     cells.push(
-      `<text x="${cx.toFixed(1)}" y="${gridY - 6}" text-anchor="middle" fill="#8ea6b8" font-size="7.2" font-family="monospace">${lbl}</text>`
+      `<text x="${cx.toFixed(1)}" y="${gridY - 6}" text-anchor="middle" fill="#8ea6b8" font-size="6.8" font-family="monospace">${lbl}</text>`
     );
   }
 
@@ -714,10 +715,10 @@ export function renderStressFrontierChart(svgEl, curves = {}, {
       `<circle cx="${xAt(i).toFixed(1)}" cy="${yAt(v).toFixed(1)}" r="3.1" fill="${style.color}" stroke="#060b12" stroke-width="1"/>`
     ).join('');
     lines.push(`<polyline points="${pts}" fill="none" stroke="${style.color}" stroke-width="2.1" stroke-linejoin="round"/>${dots}`);
-    const lx = padL + sIdx * 72;
+    const lx = padL + sIdx * 54;
     legend.push(
-      `<rect x="${lx}" y="7" width="8" height="3" rx="1" fill="${style.color}"/>` +
-      `<text x="${lx + 11}" y="11" fill="${style.color}" font-size="8.5" font-weight="600" font-family="monospace">${style.label}</text>`
+      `<rect x="${lx}" y="7" width="7" height="3" rx="1" fill="${style.color}"/>` +
+      `<text x="${lx + 10}" y="11" fill="${style.color}" font-size="8" font-weight="600" font-family="monospace">${style.label}</text>`
     );
   });
 
@@ -729,7 +730,7 @@ export function renderStressFrontierChart(svgEl, curves = {}, {
     ${lines.join('')}
     ${legend.join('')}
     ${xTicks}
-    <text x="${w - padR}" y="11" text-anchor="end" fill="#6f8799" font-size="8" font-family="monospace">${xTitle} · ${yTitle}</text>
+    <text x="${w - padR}" y="11" text-anchor="end" fill="#6f8799" font-size="7.5" font-family="monospace">${xTitle}</text>
   `;
 }
 

@@ -9,11 +9,12 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 10px 18px;
+  gap: 10px;
+  padding: 8px 12px;
   background: rgba(7, 13, 21, 0.92);
   border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
 }
 
 .brand,
@@ -21,7 +22,13 @@ body {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+}
+
+#app-switcher-slot {
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .brand h1 {

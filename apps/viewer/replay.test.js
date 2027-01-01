@@ -403,6 +403,8 @@ test('Phase 4 UI: Catch Tower, Stage 2 mesh, SVG X-Ray renderers, and orbital/ca
   assert.equal(orbital.mission_type, 'full_orbital');
   assert.equal(orbital.summary.outcome, 'landed');
   assert.equal(orbital.phases.length, 6);
+  assert.ok(Number.isFinite(orbital.summary.max_altitude_m) && orbital.summary.max_altitude_m > 40);
+  assert.ok(Number.isFinite(orbital.summary.max_q_pa) && orbital.summary.max_q_pa > 0);
   assert.ok(orbital.samples.some(s => s.stage2.separated && s.stage2.throttle > 0.5));
 
   // Mechazilla catch tower simulator

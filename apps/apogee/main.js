@@ -160,6 +160,8 @@ async function boot() {
     viewport: document.getElementById('viewport'),
     backendBadge: document.getElementById('backend-badge'),
     backendLabel: document.getElementById('backend-label'),
+    streamBadge: document.getElementById('stream-badge'),
+    streamLabel: document.getElementById('stream-label'),
     outcomeChip: document.getElementById('outcome-chip'),
     faultBadge: document.getElementById('fault-badge'),
     btnAudio: document.getElementById('btn-audio'),
@@ -285,9 +287,75 @@ async function boot() {
   vectors.setScaleMode('v2');
   vectors.setOptions({ comCop: true, forces: true, trajectory: true, predictedTrajectory: true, glideSlope: false });
 
-  // Detect live MuJoCo / RL backend server
+  // Detect live MuJoCo / RL backend server & SSE EventSource streaming
   let serverOnline = false;
   let sessionId = null;
+  let sseSource = null;
+  let sseActive = false;
+
+  function setStreamBadge(kind, text) {
+    if (!el.streamBadge || !el.streamLabel) return;
+    el.streamBadge.classList.remove('online', 'sse', 'offline');
+    el.streamBadge.classList.add(kind);
+    el.streamLabel.textContent = text;
+  }
+
+  function stopSseStream() {
+    if (sseSource) {
+      try { sseSource.close(); } catch { /* ignore */ }
+      sseSource = null;
+    }
+    sseActive = false;
+    setStreamBadge(serverOnline ? 'online' : 'offline', serverOnline ? 'HTTP Poll 20Hz' : 'Fallback 60Hz');
+  }
+
+  function startSseStream(sid) {
+    stopSseStream();
+    if (!serverOnline || !sid || mode === 'manual' || mode === 'replay' || typeof EventSource === 'undefined') {
+      return;
+    }
+    try {
+      const url = `/api/sim/stream?session_id=${encodeURIComponent(sid)}&hz=20&max_frames=600`;
+      const es = new EventSource(url);
+      sseSource = es;
+      sseActive = true;
+      setStreamBadge('sse', 'SSE 20Hz');
+
+      const handleFrame = (ev) => {
+        if (!running || es !== sseSource) return;
+        try {
+          const payload = JSON.parse(ev.data);
+          const rawSample = payload.sample ?? payload;
+          if (rawSample?.rocket) {
+            samples.push(normalizeSample(rawSample));
+            if (samples.length > 2400) samples.shift();
+          }
+          if (payload.done) {
+            running = false;
+            el.btnPlay.textContent = 'Launch Again';
+            stopSseStream();
+          }
+        } catch { /* ignore malformed chunk */ }
+      };
+
+      es.addEventListener('frame', handleFrame);
+      es.onmessage = handleFrame;
+      es.addEventListener('done', () => {
+        running = false;
+        el.btnPlay.textContent = 'Launch Again';
+        stopSseStream();
+      });
+      es.onerror = () => {
+        // Gracefully fall back to HTTP step polling or standalone 60Hz
+        if (sseSource === es) stopSseStream();
+      };
+    } catch {
+      stopSseStream();
+    }
+  }
+
+  window.addEventListener('beforeunload', stopSseStream);
+
   try {
     const res = await fetch('/api/health', { signal: AbortSignal.timeout(1200) });
     if (res.ok) {
@@ -297,6 +365,7 @@ async function boot() {
         el.backendBadge.classList.remove('offline');
         el.backendBadge.classList.add('online');
         el.backendLabel.textContent = `MuJoCo Server v${data.version ?? '2.0'}`;
+        setStreamBadge('online', 'SSE Ready');
       }
     }
   } catch { /* Standalone @apogee/ui 6-DOF engine active */ }
@@ -617,7 +686,8 @@ async function boot() {
         samples.push(normalizeSample(stepped.sample));
       }
     }
-    el.scrubSource.textContent = serverOnline ? 'MuJoCo Live Session' : '@apogee/ui 6-DOF Engine';
+    el.scrubSource.textContent = serverOnline ? 'MuJoCo SSE Live Stream' : '@apogee/ui 6-DOF Engine';
+    stopSseStream();
 
     if (serverOnline && mode !== 'replay') {
       try {
@@ -630,10 +700,13 @@ async function boot() {
           const data = await res.json();
           sessionId = data.session_id ?? null;
           if (data.sample) samples = [normalizeSample(data.sample)];
+          if (sessionId && mode !== 'manual') startSseStream(sessionId);
         }
       } catch {
         sessionId = null;
       }
+    } else {
+      setStreamBadge('offline', 'Fallback 60Hz');
     }
 
     running = true;
@@ -1253,7 +1326,7 @@ async function boot() {
         }
 
         if (serverOnline && sessionId) {
-          stepServerIfReady(manualAction);
+          if (!sseActive) stepServerIfReady(manualAction);
           applySampleToScene(samples[samples.length - 1], rawDt);
         } else if (!liveSim.getState()?.done) {
           simAccum += rawDt * speed;

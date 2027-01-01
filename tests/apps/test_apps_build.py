@@ -16,6 +16,8 @@ UI_SRC = REPO_ROOT / "packages" / "ui" / "src"
 
 APPS = (
     "apogee",
+    "launch-tower",
+    "policy-xray",
     "vehicle-lab",
     "flight-forensics",
     "mission-planner",
@@ -26,6 +28,8 @@ APPS = (
 REQUIRED_FILES = ("index.html", "main.js", "style.css", "build.js", "README.md")
 SWITCHER_ROUTES = (
     "/apogee/",
+    "/launch-tower/",
+    "/policy-xray/",
     "/vehicle-lab/",
     "/flight-forensics/",
     "/fleet-arena/",

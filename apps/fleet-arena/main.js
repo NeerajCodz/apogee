@@ -224,6 +224,7 @@ async function boot() {
     btnRandSeed: document.getElementById('btn-rand-seed'),
     material: document.getElementById('fa-material'),
     cluster: document.getElementById('fa-cluster'),
+    rlAlgo: document.getElementById('fa-rl-algo'),
     btnRunTop: document.getElementById('btn-run-top'),
     btnRunMatch: document.getElementById('btn-run-match'),
     chkRl: document.getElementById('chk-rl'),
@@ -426,6 +427,10 @@ async function boot() {
     let serverOk = false;
     const nextResults = {};
 
+    const rlAlgo = el.rlAlgo?.value || 'rl_ppo';
+    const rlTag = rlAlgo === 'rl_sac' ? 'RL Zoo (SAC)' : rlAlgo === 'rl_td3' ? 'RL Zoo (TD3)' : 'RL Zoo (PPO)';
+    POLICIES[0].label = rlTag;
+
     if (serverOnline) {
       try {
         const res = await fetch('/api/arena/compare', {
@@ -438,7 +443,7 @@ async function boot() {
             pad_mode: scen.pad_mode,
             material_preset: materialPreset,
             engine_cluster: engineCluster,
-            policies: ['rl', 'gfold', 'autopilot'],
+            policies: [rlAlgo, 'gfold', 'autopilot'],
           }),
         });
         if (res.ok) {
@@ -446,7 +451,8 @@ async function boot() {
           const runs = data.runs ?? data.results ?? (data.policies ? Object.values(data.policies) : []);
           if (Array.isArray(runs) && runs.length) {
             for (const run of runs) {
-              const id = run.policy;
+              const rawId = run.policy;
+              const id = rawId === rlAlgo ? 'rl' : rawId;
               if (!id || !Array.isArray(run.samples) || !run.samples.length) continue;
               const last = run.samples[run.samples.length - 1];
               const m = {
@@ -486,10 +492,10 @@ async function boot() {
         propellant_fraction: scen.propellant_fraction,
         auto_engine_out_time_s: scen.auto_engine_out_time_s,
         seed,
-        policies: ['rl', 'gfold', 'autopilot'],
+        policies: [rlAlgo, 'gfold', 'autopilot'],
       });
       for (const pol of POLICIES) {
-        const entry = cmp.policies[pol.id];
+        const entry = cmp.policies[pol.id === 'rl' ? rlAlgo : pol.id] ?? cmp.policies[pol.id];
         if (!entry) continue;
         const last = entry.samples[entry.samples.length - 1];
         const m = {

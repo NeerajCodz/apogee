@@ -133,6 +133,7 @@ controls.target.set(0, 14, 0);
 
 const env = createLandingComplex(scene);
 env.setEnvironmentMode({ planet: 'earth', padMode: 'fixed', timeOfDay: 'golden' });
+setTimeout(() => { try { env.attachPMREM(renderer); } catch { /* software fallback */ } }, 150);
 
 // Mechazilla 32m Steel-Lattice Launch & Catch Tower
 const tower = createCatchTower({
@@ -246,8 +247,8 @@ async function runMission() {
   const wind = Number(ui.slWind.value);
   const seed = Number(ui.inpSeed.value) || 42;
 
-  particlesA.clear();
-  particlesB.clear();
+  particlesA.reset();
+  particlesB.reset();
   boosterA.setMaterialPreset(mat);
   boosterA.setPropellantType(prop);
   stage2.setMaterialPreset(mat);
@@ -326,7 +327,7 @@ async function runMission() {
 
   configureSceneForMode();
   updateStaticCharts();
-  applyFrameAtTime(state.playTime, 0.016);
+  applyFrameAtTime(state.playTime, 0.016, true);
 }
 
 function configureSceneForMode() {
@@ -429,10 +430,12 @@ const tmpWind = new Vector3();
 const tmpCamTarget = new Vector3();
 const tmpCamPos = new Vector3();
 
-function applyFrameAtTime(t, dt) {
+function applyFrameAtTime(t, dt, snapCam = false) {
   if (!state.mission?.samples?.length) return;
   const { idx, sample } = sampleAtTime(t);
   const total = state.mission.samples.length;
+  const camLerpT = snapCam ? 1.0 : 0.1;
+  const camLerpP = snapCam ? 1.0 : 0.08;
 
   // Update scrubber & time clock
   ui.scrubber.value = Math.round((t / Math.max(0.01, state.duration)) * 1000);
@@ -465,25 +468,25 @@ function applyFrameAtTime(t, dt) {
 
   // Update Booster A volumetric plume & impingement dust
   const nozA = boosterA.getNozzleWorldTransform();
-  particlesA.update(Math.max(0.016, dt), {
+  particlesA.step({
+    dt: Math.max(0.016, dt),
+    timeS: t,
     throttle: throttleA,
     nozzlePos: nozA.position,
     exhaustDir: nozA.exhaustDir,
-    exitRadius: nozA.exitRadius * (state.mode === 'orbital' ? 1.55 : 1.15),
+    nozzleExitRadius: nozA.exitRadius * (state.mode === 'orbital' ? 1.55 : 1.15),
     rocketPos: tmpPosA,
     rocketVel: new Vector3(
       sample.rocket.linear_velocity_mps?.[0] || 0,
       sample.rocket.linear_velocity_mps?.[2] || 0,
       -(sample.rocket.linear_velocity_mps?.[1] || 0)
     ),
-    windVec: tmpWind,
-    altitude: altA,
+    windThree: tmpWind,
     padY: 0,
-    planet: 'earth',
+    propellantType: ui.selPropellant.value,
     pressureRatio: Math.max(0.08, Math.exp(-altA / 160)),
     rcsPods: boosterA.rcsPods,
-    rcsTorque: [0, 0, (act[3] || 0) * 600],
-    timeS: t
+    rcsTorque: [0, 0, (act[3] || 0) * 600]
   });
 
   // Common right-hand vehicle stats
@@ -547,17 +550,17 @@ function applyFrameAtTime(t, dt) {
       const targetY = Math.max(15.5, tmpPosA.y * 0.45 + 10.5);
       tmpCamTarget.set(-0.8, targetY, 0);
       tmpCamPos.set(17.5, targetY + 4.5, 22.5);
-      controls.target.lerp(tmpCamTarget, 0.08);
-      camera.position.lerp(tmpCamPos, 0.06);
+      controls.target.lerp(tmpCamTarget, camLerpT);
+      camera.position.lerp(tmpCamPos, camLerpP);
     } else if (state.camMode === 'tower') {
-      controls.target.lerp(new Vector3(-1.0, 16.5, 0), 0.1);
-      camera.position.lerp(new Vector3(11.5, 19.5, 15.5), 0.08);
+      controls.target.lerp(new Vector3(-1.0, 16.5, 0), camLerpT);
+      camera.position.lerp(new Vector3(11.5, 19.5, 15.5), camLerpP);
     } else if (state.camMode === 'chase') {
-      controls.target.lerp(tmpPosA, 0.12);
-      camera.position.lerp(new Vector3(tmpPosA.x + 14, tmpPosA.y + 5, tmpPosA.z + 18), 0.08);
+      controls.target.lerp(tmpPosA, camLerpT);
+      camera.position.lerp(new Vector3(tmpPosA.x + 14, tmpPosA.y + 5, tmpPosA.z + 18), camLerpP);
     } else if (state.camMode === 'wide') {
-      controls.target.lerp(new Vector3(-1.5, 18, 0), 0.08);
-      camera.position.lerp(new Vector3(30, 26, 36), 0.06);
+      controls.target.lerp(new Vector3(-1.5, 18, 0), camLerpT);
+      camera.position.lerp(new Vector3(30, 26, 36), camLerpP);
     }
   } else if (state.mode === 'orbital') {
     const s2 = sample.stage2;
@@ -603,24 +606,26 @@ function applyFrameAtTime(t, dt) {
 
     if (state.camMode === 'director') {
       if (phase === 'stage_sep' && s2) {
-        // Frame BOTH separating stages dramatically!
+        // Dynamically pull back to frame BOTH separating stages & glowing vacuum plume!
+        const sepDist = tmpPosA.distanceTo(tmpPosS2);
+        const camDist = Math.max(24, sepDist * 1.45 + 14);
         tmpCamTarget.copy(tmpPosA).lerp(tmpPosS2, 0.5);
-        tmpCamPos.set(tmpCamTarget.x + 14, tmpCamTarget.y + 3, tmpCamTarget.z + 24);
+        tmpCamPos.set(tmpCamTarget.x + camDist * 0.55, tmpCamTarget.y + 4, tmpCamTarget.z + camDist);
       } else {
         tmpCamTarget.copy(tmpPosA);
         tmpCamPos.set(tmpPosA.x + 22, Math.max(12, tmpPosA.y + 7), tmpPosA.z + 28);
       }
-      controls.target.lerp(tmpCamTarget, 0.1);
-      camera.position.lerp(tmpCamPos, 0.08);
+      controls.target.lerp(tmpCamTarget, camLerpT);
+      camera.position.lerp(tmpCamPos, camLerpP);
     } else if (state.camMode === 'tower') {
-      controls.target.lerp(tmpPosA, 0.1);
-      camera.position.lerp(new Vector3(16, 14, 24), 0.08);
+      controls.target.lerp(tmpPosA, camLerpT);
+      camera.position.lerp(new Vector3(16, 14, 24), camLerpP);
     } else if (state.camMode === 'chase') {
-      controls.target.lerp(tmpPosA, 0.12);
-      camera.position.lerp(new Vector3(tmpPosA.x + 15, tmpPosA.y + 6, tmpPosA.z + 18), 0.1);
+      controls.target.lerp(tmpPosA, camLerpT);
+      camera.position.lerp(new Vector3(tmpPosA.x + 15, tmpPosA.y + 6, tmpPosA.z + 18), camLerpP);
     } else if (state.camMode === 'wide') {
-      controls.target.lerp(s2 ? tmpPosA.clone().lerp(tmpPosS2, 0.35) : tmpPosA, 0.08);
-      camera.position.lerp(new Vector3(tmpPosA.x + 42, tmpPosA.y + 18, 52), 0.06);
+      controls.target.lerp(s2 ? tmpPosA.clone().lerp(tmpPosS2, 0.35) : tmpPosA, camLerpT);
+      camera.position.lerp(new Vector3(tmpPosA.x + 42, tmpPosA.y + 18, 52), camLerpP);
     }
   } else {
     // Dual-Booster Synchronized Landing
@@ -644,23 +649,23 @@ function applyFrameAtTime(t, dt) {
       });
 
       const nozB = boosterB.getNozzleWorldTransform();
-      particlesB.update(Math.max(0.016, dt), {
+      particlesB.step({
+        dt: Math.max(0.016, dt),
+        timeS: t,
         throttle: thrB,
         nozzlePos: nozB.position,
         exhaustDir: nozB.exhaustDir,
-        exitRadius: nozB.exitRadius * 1.15,
+        nozzleExitRadius: nozB.exitRadius * 1.15,
         rocketPos: tmpPosB,
         rocketVel: new Vector3(
           bb.rocket.linear_velocity_mps?.[0] || 0,
           bb.rocket.linear_velocity_mps?.[2] || 0,
           -(bb.rocket.linear_velocity_mps?.[1] || 0)
         ),
-        windVec: tmpWind,
-        altitude: altB,
+        windThree: tmpWind,
         padY: 0,
-        planet: 'earth',
-        pressureRatio: 1.0,
-        timeS: t
+        propellantType: ui.selPropellant.value,
+        pressureRatio: 1.0
       });
 
       const sepM = sample.separation_m ?? tmpPosA.distanceTo(tmpPosB);
@@ -703,14 +708,14 @@ function applyFrameAtTime(t, dt) {
       if (state.camMode === 'director' || state.camMode === 'wide') {
         tmpCamTarget.set(midX, Math.max(8, midY * 0.72), 0);
         tmpCamPos.set(midX, Math.max(18, midY * 0.65 + 14), 46);
-        controls.target.lerp(tmpCamTarget, 0.08);
-        camera.position.lerp(tmpCamPos, 0.06);
+        controls.target.lerp(tmpCamTarget, camLerpT);
+        camera.position.lerp(tmpCamPos, camLerpP);
       } else if (state.camMode === 'tower') {
-        controls.target.lerp(new Vector3(midX, Math.max(7, midY * 0.6), 0), 0.1);
-        camera.position.lerp(new Vector3(0, 12, 34), 0.08);
+        controls.target.lerp(new Vector3(midX, Math.max(7, midY * 0.6), 0), camLerpT);
+        camera.position.lerp(new Vector3(0, 12, 34), camLerpP);
       } else if (state.camMode === 'chase') {
-        controls.target.lerp(tmpPosA, 0.1);
-        camera.position.lerp(new Vector3(tmpPosA.x - 12, tmpPosA.y + 8, 22), 0.08);
+        controls.target.lerp(tmpPosA, camLerpT);
+        camera.position.lerp(new Vector3(tmpPosA.x - 12, tmpPosA.y + 8, 22), camLerpP);
       }
     }
   }
@@ -756,8 +761,8 @@ ui.btnRestart.addEventListener('click', () => {
   state.playTime = 0;
   state.playing = true;
   ui.btnPlay.textContent = 'Pause';
-  particlesA.clear();
-  particlesB.clear();
+  particlesA.reset();
+  particlesB.reset();
 });
 
 ui.btnRecompute.addEventListener('click', () => runMission());
@@ -795,6 +800,8 @@ function onResize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
+  particlesA.setViewportHeight(h);
+  particlesB.setViewportHeight(h);
 }
 window.addEventListener('resize', onResize);
 onResize();
@@ -813,23 +820,23 @@ function animate(now) {
     state.playTime += dt * state.speed;
     if (state.playTime > state.duration + 1.4) {
       state.playTime = 0;
-      particlesA.clear();
-      particlesB.clear();
+      particlesA.reset();
+      particlesB.reset();
     }
   }
 
   applyFrameAtTime(Math.min(state.duration, state.playTime), dt);
-  env.update(dt, state.playTime, tmpWind);
+  env.update({ windThree: tmpWind, timeS: state.playTime, rocketPos: tmpPosA });
   controls.update();
   renderer.render(scene, camera);
 }
 
-detectServer().finally(() => {
-  runMission().then(() => {
-    // Allow immediate deterministic render on first frame
-    applyFrameAtTime(Math.min(state.duration, state.playTime), 0.016);
-    renderer.render(scene, camera);
-  });
+// Boot immediately with instant client physics so first frame renders with zero latency,
+// then upgrade badge if live backend server responds.
+runMission().then(() => {
+  applyFrameAtTime(Math.min(state.duration, state.playTime), 0.016, true);
+  renderer.render(scene, camera);
 });
+detectServer();
 
 requestAnimationFrame(animate);

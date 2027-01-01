@@ -2056,7 +2056,7 @@ export function simulateFullOrbitalMission(config = {}) {
   const seed = Number(config.seed ?? 42);
   const rng = mulberry32(seed + 1047);
 
-  const g = (PLANET_PRESETS[planet] ?? PLANET_PRESETS.earth).gravity;
+  const g = (PLANET_PRESETS[planet] ?? PLANET_PRESETS.earth).g0;
   const mass0 = computeMassProperties(materialPreset, 0.96);
   const dt = 0.20;
 
@@ -2239,9 +2239,9 @@ export function simulateFullOrbitalMission(config = {}) {
     const speed = Math.hypot(bVel[0], bVel[1], bVel[2]);
     const altAgl = Math.max(0, bPos[2] - 7.2);
     const atm = computeAtmosphere(planet, altAgl * 40);
-    const qPa = 0.5 * atm.density * (speed * 2.4) ** 2;
+    const qPa = 0.5 * (atm.density_kgm3 ?? 0) * (speed * 2.4) ** 2;
     const gLoad = 1.0 + throttle * (phase === 'ascent' ? 2.4 : 1.9);
-    const mach = (speed * 2.4) / Math.max(200, atm.soundSpeed);
+    const mach = (speed * 2.4) / Math.max(200, atm.speed_of_sound_mps ?? 340);
 
     maxAlt = Math.max(maxAlt, altAgl);
     maxSpeed = Math.max(maxSpeed, speed);

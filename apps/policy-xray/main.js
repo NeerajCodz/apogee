@@ -99,6 +99,7 @@ controls.target.set(0, 22, 0);
 
 const env = createLandingComplex(scene);
 env.setEnvironmentMode({ planet: 'earth', padMode: 'fixed', timeOfDay: 'day' });
+setTimeout(() => { try { env.attachPMREM(renderer); } catch { /* software fallback */ } }, 150);
 
 const rocket = createRealisticRocket({ material_preset: 'al_li_2195', engine_count: 3 });
 rocket.setPropellantType('methalox');
@@ -161,8 +162,8 @@ function resetFlight() {
   const alt = Number(ui.slAlt.value);
 
   env.setEnvironmentMode({ planet, padMode: 'fixed', timeOfDay: planet === 'moon' ? 'night' : 'day' });
-  particles.clear();
-  vectors.resetTrail?.();
+  particles.reset();
+  vectors.clearTrajectory();
 
   state.sim = createLiveSimulation({
     planet,
@@ -183,6 +184,14 @@ function resetFlight() {
   state.lastSample = step0.sample;
   ui.hudPolicyTitle.textContent = POLICY_TITLES[state.policy] ?? state.policy.toUpperCase();
   renderXRay(simulatePolicyXRay(state.policy, buildObs22(state.lastSample)));
+
+  // Snap camera immediately onto booster on first frame
+  const p0 = state.lastSample?.rocket?.position_m ?? [12, -6, 78];
+  const p0Three = simPosToThree(p0);
+  rocket.root.position.copy(p0Three);
+  controls.target.set(p0Three.x * 0.5, Math.max(10, p0Three.y * 0.72), p0Three.z * 0.5);
+  camera.position.set(p0Three.x + 22, Math.max(16, p0Three.y + 8), p0Three.z + 26);
+  controls.update();
 }
 
 function renderZooTable() {
@@ -381,6 +390,7 @@ function onResize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
+  particles.setViewportHeight(h);
 }
 window.addEventListener('resize', onResize);
 onResize();
@@ -433,23 +443,23 @@ function animate(now) {
     });
 
     const noz = rocket.getNozzleWorldTransform();
-    particles.update(dt, {
+    particles.step({
+      dt,
+      timeS: s.time_s || 0,
       throttle,
       nozzlePos: noz.position,
       exhaustDir: noz.exhaustDir,
-      exitRadius: noz.exitRadius * 1.1,
+      nozzleExitRadius: noz.exitRadius * 1.1,
       rocketPos: tmpPos,
       rocketVel: new Vector3(
         s.rocket.linear_velocity_mps?.[0] || 0,
         s.rocket.linear_velocity_mps?.[2] || 0,
         -(s.rocket.linear_velocity_mps?.[1] || 0)
       ),
-      windVec: tmpWind,
-      altitude: alt,
+      windThree: tmpWind,
       padY: 0,
-      planet: ui.selPlanet.value,
-      pressureRatio: ui.selPlanet.value === 'moon' ? 0.02 : ui.selPlanet.value === 'mars' ? 0.08 : 1.0,
-      timeS: s.time_s || 0
+      propellantType: 'methalox',
+      pressureRatio: ui.selPlanet.value === 'moon' ? 0.02 : ui.selPlanet.value === 'mars' ? 0.08 : 1.0
     });
 
     // Update HUD readouts
@@ -475,7 +485,7 @@ function animate(now) {
     }
   }
 
-  env.update(dt, now * 0.001, tmpWind);
+  env.update({ windThree: tmpWind, timeS: now * 0.001, rocketPos: tmpPos });
   controls.update();
   renderer.render(scene, camera);
 }
